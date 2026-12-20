@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="apple-itunes-app" content="app-id=1, app-argument=https://claude.ai/code">
+<title>fixture: claude.ai/code look-alike (v0, generic)</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; font: 15px system-ui; }
+  #app { display: flex; height: 100%; }
+  nav { width: 0; overflow-y: auto; }
+  main { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+  header { height: 44px; display: flex; align-items: center; gap: 8px; padding: 0 8px; border-bottom: 1px solid #ddd; }
+  #scroll { flex: 1; overflow-y: auto; padding: 8px; }
+  .msg { padding: 8px; margin: 6px 0; border-radius: 8px; background: #f3f3f3; }
+  footer { border-top: 1px solid #ddd; padding: 8px; }
+  #menu { position: fixed; left: 8px; bottom: 70px; background: #fff; border: 1px solid #aaa; padding: 4px; }
+  #composer { min-height: 40px; border: 1px solid #aaa; border-radius: 8px; padding: 6px; }
+</style>
+</head>
+<body>
+<div id="app">
+  <nav aria-label="Sessions"><ul id="side"></ul></nav>
+  <main>
+    <header><button aria-label="Open sidebar">≡</button><h1>Session title</h1><button data-testid="stop-button" aria-label="Stop">■</button></header>
+    <div id="scroll" data-testid="transcript"></div>
+    <footer>
+      <div id="composer" contenteditable="true" role="textbox" aria-label="Reply to Claude" class="ProseMirror"><p>下書き</p></div>
+      <button aria-label="Send message">↑</button>
+      <button id="menuBtn" aria-haspopup="menu">/</button>
+    </footer>
+  </main>
+</div>
+<div id="menu" role="menu" hidden><div role="menuitem">/compact</div><div role="menuitem">/clear</div></div>
+<script>
+  const sc = document.getElementById('scroll');
+  for (let i = 0; i < 120; i++) {
+    const d = document.createElement('div');
+    d.className = 'msg ' + (i % 2 ? 'assistant' : 'user');
+    d.dataset.index = String(i);
+    d.textContent = (i % 2 ? 'Claude の返事 ' : 'ユーザーの発言 ') + i + ' — ' + 'lorem ipsum '.repeat(6);
+    sc.appendChild(d);
+  }
+  const side = document.getElementById('side');
+  for (let i = 0; i < 30; i++) { const li = document.createElement('li'); const a = document.createElement('a'); a.href = '/code/session_01ABCDEFGHIJKLMNOPQRSTUV' + i; a.textContent = 'Secret session title ' + i; li.appendChild(a); side.appendChild(li); }
+  window.pageEsc = 0;
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') window.pageEsc++; });
+  window.pageKeys = [];
+  document.addEventListener('keydown', (e) => window.pageKeys.push(e.key));
+  document.getElementById('menuBtn').onclick = () => { document.getElementById('menu').hidden = false; };
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') document.getElementById('menu').hidden = true; });
+</script>
+</body>
+</html>

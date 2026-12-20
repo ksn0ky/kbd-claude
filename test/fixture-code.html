@@ -1,0 +1,343 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>fixture: claude.ai/code look-alike (stage B)</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; font: 15px system-ui; }
+  #root, [data-engine="hub"], #page, #view { height: 100%; }
+  aside[data-code-list] { position: fixed; left: 10px; top: 8px; z-index: 5; }
+  #frame-peek-popover { position: fixed; top: 0; bottom: 0; width: 100%; background: #fff; z-index: 50; display: flex; flex-direction: column; left: -100%; }
+  #frame-peek-popover[data-side-sheet="open"] { left: 0; }
+  .dframe-nav-scroll { flex: 1; overflow-y: auto; }
+  main { display: flex; flex-direction: column; height: 100%; }
+  [data-perf-region="header"] { height: 44px; display: flex; align-items: center; padding-left: 52px; border-bottom: 1px solid #ddd; flex: none; }
+  [data-epitaxy-transcript-region] { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+  [data-transcript-list], [data-testid="home-body"] { flex: 1; min-height: 0; overflow-y: auto; }
+  [data-testid="transcript-row"] { padding: 10px 8px; min-height: 100px; border-bottom: 1px solid #eee; }
+  [data-box-column] { flex: none; border-top: 1px solid #ddd; padding: 8px; }
+  [data-testid="code-prompt-input"] { min-height: 24px; border: 1px solid #aaa; border-radius: 8px; padding: 6px; }
+  [data-cds-option] { display: block; width: 100%; text-align: left; padding: 8px; margin: 2px 0; }
+  [data-cds-overlay] { position: fixed; left: 8px; right: 8px; bottom: 120px; background: #fff; border: 1px solid #888; padding: 6px; z-index: 40; }
+  .invisible { visibility: hidden; }
+  [data-testid="transcript-tail-actions"] button { margin: 2px; }
+</style>
+</head>
+<body>
+<div id="root" data-frame-hosted="page">
+ <div data-engine="hub" data-look="hub" data-shut="true" data-phone-sheet="true">
+  <div id="page" data-shows="page">
+   <aside aria-label="Sidebar" data-code-list>
+    <button data-testid="sidebar-compact-trigger" aria-label="Show sidebar" aria-controls="frame-peek-popover" aria-expanded="false">≡</button>
+   </aside>
+   <div id="sidebar-host"></div>
+   <div id="view"></div>
+  </div>
+ </div>
+</div>
+<!-- decoy: hidden copy of the chat page (display:none like the 0x0 subtree in the real dumps) -->
+<main data-page="true" data-layout="home" data-holds-transcript="true" style="display:none">
+ <form data-composer-card-holder><div id="box" role="textbox" aria-label="Write your prompt to Claude" data-testid="chat-input" data-composer-editor contenteditable="true"></div></form>
+ <div role="radiogroup" aria-label="Surface"></div>
+</main>
+<!-- a lingering, closing menu: [data-closed] -->
+<div data-side="bottom" role="presentation" data-closed><div role="menu" data-cds-overlay="menu" data-cds="ModelSelector" style="position:fixed;left:8px;right:8px;bottom:200px;background:#eee;border:1px solid #999;padding:6px;z-index:10"><div role="menuitemradio">closing item</div></div></div>
+<script>
+(() => {
+  const q = new URLSearchParams(location.search);
+  const variant = q.get('variant') || '';
+  const hard = Number(sessionStorage.getItem('fx-hard') || '0') + 1;
+  sessionStorage.setItem('fx-hard', String(hard));
+  const log = [{ type: 'hardload', n: hard, path: location.pathname }];
+  const keys = [];
+  const fx = window.__fx = { log, keys, hard };
+  window.__appBooted = true; // the fake official app has started (split.mjs: the shell must stop it)
+
+  const SESSIONS = [
+    { id: 'session_S01', title: 'Sample session 1', st: '' },
+    { id: 'session_S02', title: 'Sample session 2', st: 'waiting' },
+    { id: 'session_S03', title: 'Sample session 3', st: 'running' },
+    { id: 'session_S04', title: 'Sample session 4', st: 'unread' },
+    { id: 'session_S05', title: 'Sample session 5', st: 'waiting' },
+    { id: 'session_S06', title: 'Sample session 6', st: 'error' },
+    { id: 'session_S07', title: 'Sample session 7', st: '' },
+    { id: 'session_S08', title: 'Sample session 8', st: '' },
+  ];
+  const LABEL = { waiting: 'Awaiting input', running: 'Running', unread: 'Unread response', error: 'Something went wrong' };
+  const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;');
+  let busy = false, rewindOff = false, cardOpts = null, chipsOn = false;
+  /* official pins: fixture state (display order), kept across reloads in localStorage; session_S08 nests under pinned session_S05 */
+  const menuMode = q.get('menu') || ''; // 'nopin': the row menu has no pin item; 'needsidebar': it opens only while the sidebar is open
+  let pins = JSON.parse(localStorage.getItem('fx-pins') || '[]');
+  let pinnedOpen = localStorage.getItem('fx-pinned-open') !== 'false' && q.get('pinned') !== 'collapsed';
+  const CHILD = { id: 'session_S08', head: 'session_S05' };
+  const savePins = () => localStorage.setItem('fx-pins', JSON.stringify(pins));
+  const path = () => location.pathname;
+  const curId = () => (/^\/code\/(session_[A-Za-z0-9_-]+)$/.exec(path()) || [])[1] || null;
+
+  /* ---------- sidebar (always in the DOM, shut at left:-100%) ---------- */
+  function row(s, pinned, head) {
+    const cur = curId() === s.id;
+    const attn = s.st === 'waiting' || s.st === 'unread' ? ` data-attention="${s.st}"` : '';
+    const dec = s.st ? `<div data-end="cell" data-row-decoration data-size="xs"><span aria-hidden="true"><span role="img" aria-label="${LABEL[s.st]}"></span></span></div>` : '';
+    return `<div data-row-key="code:${s.id}"${head ? ` data-family-head="${head}"` : ''} data-jump-hint-row><div><ul role="none" data-look="hub"><li data-row${cur ? ' data-selected="focused" data-row-lit="true"' : ''}>` +
+      `<a data-roving-item data-row-main-button role="link" href="/code/${s.id}"${cur ? ' aria-current="page" data-selected="focused"' : ''}>` +
+      `<div class="sb-row-title"><span data-row-label><span${attn}>${pinned ? `<span>${esc(s.title)}</span>` : `<span data-plain-title>${esc(s.title)}</span>`}</span></span></div></a>${dec}` +
+      `<div data-row-controls><button type="button" data-cds="Button" aria-label="More options for ${esc(s.title)}" data-row-glyph tabindex="-1" aria-haspopup="menu">…</button></div></li></ul></div></div>`;
+  }
+  const sess = (id) => SESSIONS.find((x) => x.id === id);
+  function pinnedHtml(id) {
+    const head = row(sess(id), true);
+    if (id !== CHILD.head) return head;
+    return head + `<div data-pinned-family data-shifts-with="code:${id}"><div role="group">${row(sess(CHILD.id), true, id)}</div></div>`;
+  }
+  /** The official usage gauge in the sidebar footer, only when a test sets localStorage fx-gauge (its aria-label). */
+  function gaugeHtml() {
+    const g = localStorage.getItem('fx-gauge');
+    return g ? `<div data-sidebar-footer><button type="button" aria-label="${g}" aria-haspopup="dialog">usage</button></div>` : '';
+  }
+  function renderSidebar() {
+    const open = document.getElementById('frame-peek-popover')?.getAttribute('data-side-sheet') === 'open';
+    document.getElementById('sidebar-host').innerHTML =
+      `<div id="frame-peek-popover" data-testid="sidebar" role="dialog" aria-label="Sidebar" data-perf-region="sidebar" data-phone-sheet-opened data-side-sheet="${open ? 'open' : 'shut'}" aria-modal="${open}" tabindex="-1">` +
+      `<h2 class="sr-only">Navigation</h2><div class="df-phone-sheet-header"><button aria-label="Close sidebar" data-phone-sheet-close>×</button>` +
+      `<a href="/code" data-sidebar-home-link>Code</a><button>Search</button></div>` +
+      `<div data-nav-list><div class="dframe-nav-scroll"><ul role="none"><li data-row data-no-menu><a data-row-nav data-roving-item data-row-main-button href="/code" data-new-row="page" aria-keyshortcuts="Shift+Meta+o">New session</a></li>` +
+      `<li><a data-nav-item="epitaxy-projects" href="/code/projects/browse">Projects</a></li></ul>` +
+      `<div data-testid="sidebar-pinned" data-pinned-list><h3>Pinned<button type="button" data-group-toggle aria-expanded="${pinnedOpen}">▾</button></h3>${pinnedOpen ? pins.map(pinnedHtml).join('') : ''}</div>` +
+      `<div data-testid="sidebar-recents" data-recents-list><div data-group-section="code-day-0"><h3>Today</h3>${SESSIONS.filter((s) => !pins.includes(s.id) && !(s.id === CHILD.id && pins.includes(CHILD.head))).map((s) => row(s, false)).join('')}</div></div>` +
+      `</div></div>${gaugeHtml()}</div>`;
+    wireSidebar();
+  }
+  function setSidebar(on) {
+    const sb = document.getElementById('frame-peek-popover');
+    sb.setAttribute('data-side-sheet', on ? 'open' : 'shut');
+    sb.setAttribute('aria-modal', String(on));
+    document.querySelector('[data-testid="sidebar-compact-trigger"]').setAttribute('aria-expanded', String(on));
+    log.push({ type: on ? 'sidebar-open' : 'sidebar-shut' });
+    syncMenuVis();
+  }
+  function wireSidebar() {
+    document.querySelector('[data-phone-sheet-close]').onclick = () => setSidebar(false);
+  }
+  const reopen = () => { const open = document.getElementById('frame-peek-popover').getAttribute('data-side-sheet'); renderSidebar(); document.getElementById('frame-peek-popover').setAttribute('data-side-sheet', open); };
+
+  /* ---------- the row "More options" menu (Base UI style: opens on press-down, the click that follows is ignored) ---------- */
+  let menuEl = null, menuFor = null;
+  let menuBtn = null, lastDown = { b: null, t: 0 };
+  function closeMenu(then) {
+    const m = menuEl; if (!m) return;
+    menuEl = null;
+    if (menuBtn) { menuBtn.setAttribute('aria-expanded', 'false'); menuBtn.removeAttribute('aria-controls'); menuBtn = null; }
+    m.parentElement.setAttribute('data-closed', ''); // lingers 150 ms like the real closing popup
+    setTimeout(() => m.parentElement.remove(), 150);
+    log.push({ type: 'menu-close' });
+    if (then) then();
+  }
+  const syncMenuVis = () => { if (menuEl) menuEl.style.visibility = menuMode === 'hiddenshut' && document.getElementById('frame-peek-popover').getAttribute('data-side-sheet') !== 'open' ? 'hidden' : ''; };
+  function openRowMenu(btn) {
+    if (menuEl) { if (btn === menuBtn) closeMenu(); return; } // the trigger toggles, like Base UI
+    if (menuMode === 'needsidebar' && document.getElementById('frame-peek-popover').getAttribute('data-side-sheet') !== 'open') return;
+    const id = /session_[A-Za-z0-9_-]+/.exec(btn.closest('[data-row-key]').getAttribute('data-row-key'))[0];
+    const items = [];
+    if (menuMode !== 'nopin') items.push(pins.includes(id) ? 'Unpin' : 'Pin');
+    items.push('Rename', 'Archive');
+    document.body.insertAdjacentHTML('beforeend', `<div data-side="bottom" role="presentation"><div role="menu" data-cds-overlay="menu" data-open tabindex="-1" aria-label="Row menu" style="z-index:60">` +
+      items.map((t) => `<div role="menuitem" tabindex="-1" data-item="${t}">${t}</div>`).join('') + `</div></div>`);
+    menuEl = document.body.lastElementChild.firstElementChild; menuFor = id; menuBtn = btn;
+    menuEl.id = 'fx-row-menu'; btn.setAttribute('aria-expanded', 'true'); btn.setAttribute('aria-controls', menuEl.id);
+    syncMenuVis();
+    menuEl.focus();
+    log.push({ type: 'menu-open' });
+  }
+  // one press = one gesture: pointerdown handles it; the mousedown right after on the same button is ignored
+  document.addEventListener('pointerdown', (e) => { const b = e.target.closest && e.target.closest('button[aria-label^="More options for "]'); if (b) { lastDown = { b, t: Date.now() }; openRowMenu(b); } }, true);
+  document.addEventListener('mousedown', (e) => { const b = e.target.closest && e.target.closest('button[aria-label^="More options for "]'); if (b && !(lastDown.b === b && Date.now() - lastDown.t < 50)) openRowMenu(b); }, true);
+  document.addEventListener('click', (e) => {
+    const t = e.target.closest && e.target.closest('button[data-group-toggle]');
+    if (t) { pinnedOpen = !pinnedOpen; localStorage.setItem('fx-pinned-open', String(pinnedOpen)); reopen(); return; }
+    const it = e.target.closest && e.target.closest('[role="menu"] [data-item]');
+    if (!it || it.closest('[data-closed]')) return;
+    const what = it.getAttribute('data-item'), id = menuFor;
+    log.push({ type: 'menu-item', n: what });
+    closeMenu(() => {
+      if (what === 'Pin' || what === 'Unpin') setTimeout(() => { pins = what === 'Pin' ? pins.concat(id) : pins.filter((x) => x !== id); savePins(); reopen(); }, 100);
+    });
+  });
+  document.querySelector('[data-testid="sidebar-compact-trigger"]').onclick = () => setSidebar(true);
+
+  /* ---------- SPA ---------- */
+  function navigate(href) {
+    history.pushState({}, '', href);
+    log.push({ type: 'spa', path: href });
+    render();
+    renderSidebar();
+    setSidebar(false);
+    log.pop(); // the shut caused by navigation is not interesting
+  }
+  document.addEventListener('click', (e) => {
+    const a = e.target.closest && e.target.closest('a[href^="/code"]');
+    if (!a || e.defaultPrevented) return;
+    e.preventDefault();
+    navigate(a.getAttribute('href'));
+  });
+  addEventListener('popstate', render);
+
+  /* ---------- views ---------- */
+  function composerHtml() {
+    return `<div data-box-column data-code-composer-column class="group/approval-dock"><div data-session-id="${esc(curId() || '')}" data-perf-region="composer" class="epitaxy-prompt">` +
+      `<div data-cds="ChatComposer" data-cds-dock-group${busy ? ' data-busy="true"' : ''}>` +
+      `<div data-cds-part="composer-card"><span data-composer-placeholder aria-hidden="true">Type / for commands</span>` +
+      // off-screen duplicate placed BEFORE the real one
+      `<div data-testid="code-prompt-input" role="textbox" contenteditable="true" data-doc-empty="true" aria-label="Prompt" style="position:fixed;left:-600px;top:300px;width:200px" tabindex="0"><p></p></div>` +
+      `<div data-text-editor-root><div id="composer" translate="no" role="textbox" aria-multiline="true" tabindex="0" data-cds="Editor" data-testid="code-prompt-input" data-message-box data-doc-empty="true" aria-label="Prompt" contenteditable="true" class="tiptap ProseMirror"><p></p></div></div>` +
+      `<div data-cds="ChatComposerActions"><button aria-label="Add" aria-haspopup="menu">+</button>` +
+      `<div data-testid="code-prompt-send-cell"><div aria-hidden="true" class="invisible"><div data-cds="SplitDropdownButton" role="group" aria-label="Send"><button aria-label="Send">↑</button><button aria-label="More send options">v</button></div></div>` +
+      (busy ? `<div data-composer-stop><button aria-label="Stop" aria-keyshortcuts="Escape">■</button></div>` : `<button data-testid="code-prompt-send" aria-label="Send" disabled>↑</button>`) +
+      `</div></div></div></div></div></div>`;
+  }
+  function cardHtml(o) {
+    const opts = Array.from({ length: o.options }, (_, i) => `<div role="listitem"><button type="button" aria-disabled="false" tabindex="${i ? -1 : 0}" aria-pressed="${o.pressed === i}" data-cds-option="${i}">Option ${i + 1}</button></div>`).join('');
+    return `<div data-approval-card-root data-approval-card-whole data-no-permission-asked><div data-engine-native="AskUserQuestion" data-card-frame><div class="epitaxy-approval-card epitaxy-question-card"><span data-approval-allow>` +
+      `<div data-approval-card-root data-question-stop-on-card data-cds="AskUserQuestion" role="group" aria-labelledby="q1-label"><span data-cds-question-text id="q1-label">Sample question?</span>` +
+      `<div data-orientation="vertical" role="group"><div role="list">${opts}</div></div>` +
+      (o.other ? `<div class="group/other"><form><label><textarea placeholder="Something else" aria-label="Something else"></textarea></label></form></div>` : '') +
+      `</div></span></div></div></div>`;
+  }
+  // new official markup: the card lives in the last assistant message's [data-question-card-slot]
+  function cardHtmlNew(o) {
+    return `<div data-tool-anchor="t1" class="contents"><div data-question-card-slot data-find-omitted>${cardHtml(o).replace(/<div data-engine-native="AskUserQuestion" data-card-frame>/, '<div role="presentation">')}</div></div>`;
+  }
+  const chipsHtml = () => `<div data-turn-box><div data-turn-next><p>Sample text</p><div role="group" aria-label="Suggested next actions" data-approval-card-root>` +
+    `<div><button type="button" data-cds="Button" aria-keyshortcuts="Meta+Enter" data-testid="next-step-chip">Chip one</button><button type="button" data-cds="Button" data-testid="next-step-chip">Chip two</button></div></div></div></div>`;
+  function rows() {
+    let h = '';
+    for (let i = 0; i < 40; i++) {
+      const human = i % 2 === 0;
+      if (human) {
+        h += `<div data-rs-index="${i}" data-testid="transcript-row" data-perf-row="human"><div role="article" aria-label="Message ${i + 1}">` +
+          `<h3 class="sr-only">You said</h3><div data-cds="UserMessage"><div data-testid="user-message"><p>Lorem ipsum user message ${i / 2 + 1}</p></div>` +
+          `<div data-cds="MessageActions" role="toolbar" aria-label="Message actions"><time>1m</time>` +
+          `<span data-cds-disabled-reason-wrapper><button type="button" aria-label="Rewind to here" data-rewind="${i / 2 + 1}"${rewindOff ? ' disabled' : ''}>R</button></span>` +
+          `<button type="button" aria-label="Edit"${rewindOff ? ' disabled' : ''}>E</button>` +
+          `<button type="button" data-testid="user-message-copy" aria-label="Copy" data-copy="${i}">C</button></div></div></div></div>`;
+      } else {
+        const last = i === 39;
+        h += `<div data-rs-index="${i}" data-testid="transcript-row" data-perf-row="assistant"${last ? ' data-last-message="true"' : ''}><div role="article" aria-label="Message ${i + 1}">` +
+          `<div data-cds="AssistantMessage" data-testid="assistant-message" data-is-streaming="false"><h3 class="sr-only">Claude responded</h3>` +
+          `<div data-closed data-tool-anchor data-cds="TurnStatus" data-state="done"><div data-cds-row role="group" data-cds-row-title="Ran a command"><span>Ran a command</span>` +
+          `<button type="button" tabindex="0" aria-expanded="false" data-cds-row-toggle data-cds-row-toggle-stretched data-tool="${i}">toggle</button></div></div>` +
+          `<div data-cds="Prose"><p>Lorem ipsum assistant reply ${(i + 1) / 2}.</p></div>` +
+          (last && cardOpts && cardOpts.where === 'transcript' ? cardHtmlNew(cardOpts) : '') +
+          (last ? '' : `<div data-cds="MessageActions" role="toolbar" aria-label="Message actions"><button type="button" aria-label="Copy" data-copy="${i}">C</button></div>`) +
+          `</div></div></div>`;
+      }
+    }
+    return h;
+  }
+  function renderSession() {
+    const id = curId();
+    const s = SESSIONS.find((x) => x.id === id) || { title: 'Sample ' + id };
+    const listAttr = variant === 'noscroller' ? 'data-transcript-x="shared"' : 'data-transcript-list="shared"';
+    return `<main role="main" aria-label="Claude Code" class="dframe-content" tabindex="-1"><div data-perf-region="header" class="epitaxy-titlebar"><h2 aria-label="${esc(s.title)}"><span data-pane-title>${esc(s.title)}</span></h2></div>` +
+      `<div data-epitaxy-transcript-region role="group" aria-label="Session"><div data-rows-region style="display:flex;flex-direction:column;flex:1;min-height:0">` +
+      `<div ${listAttr} data-autoscroll-container="true" style="flex:1;min-height:0;overflow-y:auto"><div role="feed" aria-label="Chat messages" data-perf-region="transcript"><div data-rocksteady-rows data-testid="transcript-rows">${rows()}</div>` +
+      `<div data-testid="transcript-after-rows"><div data-transcript-tail><div data-testid="transcript-tail-actions"><button type="button" aria-label="Copy" data-copy="tail">C</button></div>` +
+      `<div data-transcript-cards role="presentation"><div data-inline-approval-slot><div data-approval-cluster-host id="card-host">${cardOpts && cardOpts.where !== 'transcript' ? cardHtml(cardOpts) : ''}</div></div></div>` +
+      `<div data-testid="transcript-tail-slot"><div data-inline-approval-slot>${chipsOn ? chipsHtml() : '<div data-turn-box style="display:none">hidden</div>'}</div></div></div></div>` +
+      `</div></div></div></div>${composerHtml()}</main>`;
+  }
+  function renderChat() { // claude.ai's chat home: the composer lives inside main[data-page]
+    return '<main data-page="true" data-layout="home" role="main"><h1>Evening</h1><form data-composer-card-holder style="position:fixed;left:8px;right:8px;bottom:60px">' +
+      '<div id="chat-box" role="textbox" aria-multiline="true" aria-label="Write your prompt to Claude" data-testid="chat-input" contenteditable="true" style="min-height:28px;border:1px solid #888"></div></form></main>';
+  }
+  function renderHome() {
+    const waiting = SESSIONS.filter((s) => s.st === 'waiting');
+    return `<main role="main" aria-label="Claude Code" class="dframe-content" tabindex="-1"><div data-perf-region="header"><h1 data-pane-title>New session</h1></div>` +
+      `<div data-testid="home-body"><ul aria-label="Next steps" data-testid="start-card-setup">${waiting.map((s) => `<li data-row-key="waiting-session:${s.id}"><button>Waiting <span data-plain-title>${esc(s.title)}</span></button></li>`).join('')}</ul></div>` +
+      `${composerHtml()}</main>`;
+  }
+  function render() {
+    document.getElementById('view').innerHTML = curId() ? renderSession() : /^\/code\/?$/.test(path()) ? renderHome() : path() === '/new' ? renderChat() : '<main role="main"><p>Other page</p></main>';
+    wireView();
+  }
+
+  function wireView() {
+    const ed = document.getElementById('composer');
+    if (ed) {
+      const sync = () => {
+        const empty = ed.textContent.trim() === '';
+        ed.setAttribute('data-doc-empty', String(empty));
+        const b = document.querySelector('[data-testid="code-prompt-send"]');
+        if (b) { if (empty) b.setAttribute('disabled', ''); else b.removeAttribute('disabled'); }
+      };
+      ed.addEventListener('input', sync);
+      ed.addEventListener('keydown', (e) => {
+        if (e.key === '/' && ed.textContent.trim() === '') fx.popup();
+        // the OPPOSITE of what we want (touch-device behaviour): every Enter is a newline, nothing is sent
+        if (e.key === 'Enter' && !document.getElementById('fx-popup')) { e.preventDefault(); const r = getSelection().getRangeAt(0); r.deleteContents(); const br = document.createElement('br'); r.insertNode(br); r.setStartAfter(br); r.collapse(true); getSelection().removeAllRanges(); getSelection().addRange(r); ed.dispatchEvent(new Event('input')); }
+      });
+    }
+  }
+
+  /* ---------- delegated page behaviour ---------- */
+  document.addEventListener('click', (e) => {
+    const t = e.target.closest && e.target.closest('button');
+    if (!t) return;
+    if (t.matches('[aria-label="Stop"]')) { log.push({ type: 'stop', via: 'click' }); fx.busy(false); }
+    else if (t.matches('[data-cds-option]')) {
+      const n = Number(t.getAttribute('data-cds-option')) + 1;
+      log.push({ type: 'option', n });
+      if (cardOpts && cardOpts.multi) t.setAttribute('aria-pressed', String(t.getAttribute('aria-pressed') !== 'true'));
+      else fx.uncard();
+    } else if (t.matches('[data-testid="code-prompt-send"]')) {
+      log.push({ type: 'send' });
+      const ed = document.getElementById('composer');
+      if (ed) { ed.innerHTML = '<p></p>'; ed.dispatchEvent(new Event('input')); }
+    } else if (t.matches('[data-rewind]')) log.push({ type: 'rewind', n: Number(t.getAttribute('data-rewind')) });
+    else if (t.matches('[data-copy]')) log.push({ type: 'copy', id: t.getAttribute('data-copy') });
+    else if (t.matches('[data-cds-row-toggle]')) {
+      log.push({ type: 'toggle', id: t.getAttribute('data-tool') });
+      t.setAttribute('aria-expanded', String(t.getAttribute('aria-expanded') !== 'true'));
+    }
+  });
+  // page keys: Escape closes our popup, stops a busy run (the official shortcut), and is always logged
+  document.addEventListener('keydown', (e) => {
+    keys.push(e.key);
+    if (e.key !== 'Escape') return;
+    log.push({ type: 'escape' });
+    if (menuEl) { closeMenu(); return; }
+    const p = document.getElementById('fx-popup');
+    if (p) { p.remove(); return; }
+    if (busy) { log.push({ type: 'stop', via: 'esc' }); fx.busy(false); }
+  });
+
+  /* ---------- test API ---------- */
+  const rerender = () => { const sc = document.querySelector('[data-transcript-list]'); const top = sc ? sc.scrollTop : 0; const hadFocus = document.activeElement; render(); const n = document.querySelector('[data-transcript-list]'); if (n) n.scrollTop = top; return hadFocus; };
+  fx.busy = (on) => { busy = !!on; const c = document.querySelector('[data-cds="ChatComposer"]'); if (!c) return; if (on) c.setAttribute('data-busy', 'true'); else c.removeAttribute('data-busy'); const cell = document.querySelector('[data-testid="code-prompt-send-cell"]'); if (cell) { cell.querySelector('[data-composer-stop],[data-testid="code-prompt-send"]')?.remove(); cell.insertAdjacentHTML('beforeend', on ? '<div data-composer-stop><button aria-label="Stop" aria-keyshortcuts="Escape">■</button></div>' : '<button data-testid="code-prompt-send" aria-label="Send" disabled>↑</button>'); } };
+  fx.card = (o = {}) => {
+    cardOpts = Object.assign({ options: 3, other: true, multi: false, pressed: -1 }, o);
+    if (cardOpts.where === 'transcript') { rerender(); return; }
+    const host = document.getElementById('card-host'); if (host) host.innerHTML = cardHtml(cardOpts);
+  };
+  fx.uncard = () => { const was = cardOpts && cardOpts.where === 'transcript'; cardOpts = null; const host = document.getElementById('card-host'); if (host) host.innerHTML = ''; if (was) rerender(); };
+  fx.chips = (on = true) => { chipsOn = !!on; rerender(); };
+  fx.popup = () => {
+    if (document.getElementById('fx-popup')) return;
+    document.body.insertAdjacentHTML('beforeend', '<div id="fx-popup" data-cds-overlay="menu" role="menu" data-open><div role="menuitem">/compact</div><div role="menuitem">/clear</div></div>');
+  };
+  fx.popupOpen = () => !!document.getElementById('fx-popup');
+  fx.rewindDisabled = (on) => { rewindOff = !!on; document.querySelectorAll('[data-rewind], [aria-label="Edit"]').forEach((b) => { if (on) b.setAttribute('disabled', ''); else b.removeAttribute('disabled'); }); };
+  fx.waiting = (ids) => { SESSIONS.forEach((s) => { if (ids.includes(s.id)) s.st = 'waiting'; else if (s.st === 'waiting') s.st = ''; }); reopen(); if (!curId()) render(); };
+  fx.status = (id, st) => { const x = SESSIONS.find((y) => y.id === id); if (x) { x.st = st; reopen(); } };
+  fx.sidebar = (on) => setSidebar(!!on);
+  fx.pins = () => pins.slice();
+  fx.menuOpen = () => !!menuEl;
+
+  renderSidebar();
+  render();
+})();
+</script>
+</body>
+</html>

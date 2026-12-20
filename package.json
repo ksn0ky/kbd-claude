@@ -1,0 +1,19 @@
+{
+  "name": "kbd-claude",
+  "version": "0.1.0",
+  "description": "Vim-style keyboard control and touch fixes for claude.ai/code (iOS Userscripts / Safari)",
+  "license": "Apache-2.0",
+  "author": "ksn0ky",
+  "type": "module",
+  "private": true,
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "build": "KBD_UPDATE_BASE=${KBD_UPDATE_BASE-https://raw.githubusercontent.com/ksn0ky/kbd-claude/main/dist} node build.mjs",
+    "build:local": "node build.mjs",
+    "test:unit": "node --test --test-timeout=30000 \"test/unit/*.test.js\"",
+    "test": "npm run build && npm run test:unit && node test/probe.mjs && node test/code.mjs && node test/touch.mjs && node test/split.mjs && node test/usage.mjs"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2"
+  }
+}
