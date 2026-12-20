@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         kbd-claude
 // @namespace    https://github.com/ksn0ky/kbd-claude
-// @version      0.1.2612201415
+// @version      0.1.2612201522
 // @description  Vim-style keyboard control and touch fixes for claude.ai/code on iOS Safari (Userscripts app).
 // @description:ja  claude.ai/code を外付けキーボードだけで操作する（Vim 風キー）。タッチ操作の補正付き。
 // @author       ksn0ky
@@ -966,6 +966,63 @@
     }
   }
 
+  // src/splitlog.ts
+  var KEY2 = "kbd-claude.splitlog";
+  var MAX = 40;
+  var who = "normal";
+  var setLogRole = (r) => {
+    who = r;
+  };
+  function h6(s) {
+    let h = 2166136261;
+    for (let i = 0; i < s.length; i++) {
+      h ^= s.charCodeAt(i);
+      h = Math.imul(h, 16777619);
+    }
+    return (h >>> 0).toString(36).padStart(6, "0").slice(-6);
+  }
+  var hp = (p) => {
+    const m = /^(\/code\/session_)([A-Za-z0-9_-]+)/.exec(p);
+    return m ? m[1] + h6(m[2]) : /^\/code(\/|$)/.test(p) ? "/code" + (p.length > 5 ? "/\u2026" : "") : "/other";
+  };
+  function read() {
+    try {
+      const v = JSON.parse(localStorage.getItem(KEY2) || "[]");
+      return Array.isArray(v) ? v.filter((x) => typeof x === "string") : [];
+    } catch {
+      return [];
+    }
+  }
+  function slog(event, facts = "") {
+    try {
+      const l = read();
+      l.push(`${(/* @__PURE__ */ new Date()).toISOString()} ${who} ${event}${facts ? " " + facts : ""}`);
+      localStorage.setItem(KEY2, JSON.stringify(l.slice(-MAX)));
+    } catch {
+    }
+  }
+  var splitLogLines = () => read();
+  var navType = () => {
+    try {
+      return performance.getEntriesByType("navigation")[0]?.type || "?";
+    } catch {
+      return "?";
+    }
+  };
+  var viewFacts = () => {
+    let o = "-";
+    try {
+      o = screen.orientation?.type || "-";
+    } catch {
+    }
+    return `${innerWidth}x${innerHeight} orient=${o} vis=${document.visibilityState}`;
+  };
+  function logLifecycle() {
+    document.addEventListener("visibilitychange", () => slog("visibilitychange", document.visibilityState + " " + viewFacts()));
+    addEventListener("pagehide", (e) => slog("pagehide", `persisted=${e.persisted}`));
+    addEventListener("pageshow", (e) => slog("pageshow", `persisted=${e.persisted} ${viewFacts()}`));
+  }
+
   // src/banner.ts
   var BANNER_META = 'meta[name="apple-itunes-app" i]';
   var RELOAD_KEY = "kbd-claude.bannerReload";
@@ -1004,6 +1061,7 @@
       return;
     }
     banner.reload = "yes";
+    slog("banner reloadOnce", "location.reload");
     location.reload();
   }
   function killAppBanner(allowReload = true) {
@@ -1908,6 +1966,10 @@
   var STAY_KEY = "kbd-claude.stay-single";
   var STABLE_MS = 400;
   var HELLO_MS = 8e3;
+  var GRACE_MS = 1500;
+  var PAIR_KEY = "kbd-claude.split-pair";
+  var PAIR_TTL_MS = 30 * 60 * 1e3;
+  var PANE_OLD_MS = 5e3;
   var MIN_W = 600;
   var Z4 = "2147483647";
   var SIDE = { a: "\u5DE6", b: "\u53F3" };
@@ -1921,6 +1983,7 @@
     return "frame";
   }
   var role = computeRole();
+  setLogRole(role === "pane" ? "pane-" + window.name.slice(-1) : role);
   var myId = () => role === "pane" ? window.name.slice(-1) : null;
   var OK_PATH = /^\/code(\/[A-Za-z0-9_\-./]*)?$/;
   var cleanPath = (p) => typeof p === "string" && OK_PATH.test(p) && !p.includes("..") ? p : "/code";
@@ -1943,6 +2006,73 @@
     } catch {
     }
   }
+  function savePair() {
+    try {
+      sessionStorage.setItem(PAIR_KEY, JSON.stringify({ a: sh.path.a, b: sh.path.b, f: sh.active, at: Date.now() }));
+    } catch {
+    }
+  }
+  function clearPair() {
+    try {
+      sessionStorage.removeItem(PAIR_KEY);
+    } catch {
+    }
+  }
+  function savedPairFor(here) {
+    try {
+      const v = JSON.parse(sessionStorage.getItem(PAIR_KEY) || "null");
+      if (!v || typeof v.at !== "number" || Date.now() - v.at > PAIR_TTL_MS || v.f !== "a" && v.f !== "b") return null;
+      const a = cleanPath(v.a), b = cleanPath(v.b);
+      return (v.f === "a" ? a : b) === here ? { a, b, f: v.f, at: v.at } : null;
+    } catch {
+      return null;
+    }
+  }
+  function watchOrientation(onStable) {
+    const mq = matchMedia("(orientation: landscape)");
+    let t = 0, quietUntil = 0;
+    const visible2 = () => document.visibilityState === "visible";
+    const arm = (ms) => {
+      clearTimeout(t);
+      t = window.setTimeout(fire, ms);
+    };
+    const fire = () => {
+      if (!visible2()) return;
+      const wait = quietUntil - Date.now();
+      if (wait > 0) {
+        arm(wait + 20);
+        return;
+      }
+      onStable(arm);
+    };
+    let lastIgnored = "";
+    const changed2 = () => {
+      if (visible2()) {
+        arm(STABLE_MS);
+        return;
+      }
+      clearTimeout(t);
+      const f = viewFacts();
+      if (f !== lastIgnored) {
+        lastIgnored = f;
+        slog("orientation change ignored (page hidden)", f);
+      }
+    };
+    const back = () => {
+      quietUntil = Date.now() + GRACE_MS;
+      arm(GRACE_MS + 20);
+    };
+    mq.addEventListener?.("change", changed2);
+    addEventListener("resize", changed2);
+    document.addEventListener("visibilitychange", () => {
+      if (visible2()) back();
+      else clearTimeout(t);
+    });
+    addEventListener("pageshow", (e) => {
+      if (e.persisted) back();
+    });
+    if (visible2()) arm(STABLE_MS);
+  }
   var isMsg = (e) => e.origin === location.origin && !!e.data && e.data.kbd === TAG;
   var watchStart = 0;
   function trySplit(manual) {
@@ -1962,29 +2092,30 @@
     }
     if (manual) setStay(false);
     const here = location.pathname;
+    const saved = savedPairFor(here);
+    if (saved) {
+      slog("trySplit", `${manual ? "manual" : "auto"} reused=true a=${hp(saved.a)} b=${hp(saved.b)} f=${saved.f}`);
+      location.replace(splitUrl(saved.a, saved.b, saved.f));
+      return;
+    }
     const cur = /^\/code\/session_/.test(here) ? here : null;
     const other = previousPath(cur) || "/code";
-    location.replace(splitUrl(here, other === here ? "/code" : other, "a"));
+    const b = other === here ? "/code" : other;
+    slog("trySplit", `${manual ? "manual" : "auto"} reused=false a=${hp(here)} b=${hp(b)} f=a`);
+    location.replace(splitUrl(here, b, "a"));
   }
   function startSplitWatch() {
     if (role !== "normal" || !isPhone()) return;
     watchStart = Date.now();
-    const mq = matchMedia("(orientation: landscape)");
-    let t = 0;
-    const settle = () => {
-      clearTimeout(t);
-      t = window.setTimeout(function again() {
-        if (!isLandscape()) return;
-        if (/^\/code(\/|$)/.test(location.pathname) && !composer() && Date.now() - watchStart < 5e3) {
-          t = window.setTimeout(again, 300);
-          return;
-        }
-        trySplit(false);
-      }, STABLE_MS);
-    };
-    mq.addEventListener?.("change", settle);
-    addEventListener("resize", settle);
-    settle();
+    logLifecycle();
+    watchOrientation(function again(rearm) {
+      if (!isLandscape()) return;
+      if (/^\/code(\/|$)/.test(location.pathname) && !composer() && Date.now() - watchStart < 5e3) {
+        rearm(300);
+        return;
+      }
+      trySplit(false);
+    });
   }
   var sh = {
     active: "a",
@@ -2044,8 +2175,12 @@
     sync(id);
     mirror();
   }
-  function leave2(sticky) {
-    if (sticky) setStay(true);
+  function leave2(sticky, reason) {
+    if (sticky) {
+      setStay(true);
+      clearPair();
+    } else savePair();
+    slog("leave", `reason=${reason} ${viewFacts()} a=${hp(sh.path.a)} b=${hp(sh.path.b)} f=${sh.active}`);
     location.replace(sh.path[sh.active] + NO_UL3);
   }
   function onShellMessage(e) {
@@ -2057,7 +2192,11 @@
       case "hello":
         sh.hello[id] = true;
         sh.noHello = sh.noHello.filter((x) => x !== id);
-        if (d.path) sh.path[id] = cleanPath(d.path);
+        if (d.path) {
+          const np = cleanPath(d.path);
+          if (np !== sh.path[id]) slog("hello", `pane-${id} path differs from the shell's: ${hp(sh.path[id])} -> ${hp(np)}`);
+          sh.path[id] = np;
+        }
         if (id === sh.active) {
           try {
             sh.frames[id]?.contentWindow?.focus();
@@ -2083,7 +2222,7 @@
         else if (d.dir === "other") activate(sh.active === "a" ? "b" : "a");
         break;
       case "only":
-        leave2(true);
+        leave2(true, "C-w o");
         break;
     }
   }
@@ -2136,17 +2275,11 @@
     }
     addEventListener("resize", fitSafeArea);
     window.addEventListener("message", onShellMessage);
-    const mq = matchMedia("(orientation: landscape)");
-    let t = 0;
-    const settle = () => {
-      clearTimeout(t);
-      t = window.setTimeout(() => {
-        if (!isLandscape()) leave2(false);
-      }, STABLE_MS);
-    };
-    mq.addEventListener?.("change", settle);
-    addEventListener("resize", settle);
-    settle();
+    logLifecycle();
+    watchOrientation(() => {
+      if (!isLandscape()) leave2(false, "portrait");
+    });
+    if (navType() === "reload") autoSplitDump("the shell was reloaded");
     setTimeout(() => {
       for (const id of ["a", "b"]) if (!sh.hello[id]) sh.noHello.push(id);
       if (!sh.noHello.length) return;
@@ -2178,6 +2311,15 @@
     toShell("path", { path: location.pathname });
   }
   function startPane() {
+    let age = -1;
+    try {
+      age = Math.round(Date.now() - parent.performance.timeOrigin);
+    } catch {
+    }
+    if (age > PANE_OLD_MS) {
+      slog("pane-reload", `the iframe loaded while its shell is ${Math.round(age / 1e3)}s old nav=${navType()}`);
+      if (navType() === "reload" || navType() === "back_forward") autoSplitDump(`pane ${window.name.slice(-1)} reloaded by itself (nav=${navType()}, shell age ${Math.round(age / 1e3)}s)`);
+    }
     addEventListener("message", (e) => {
       if (e.source !== parent || !isMsg(e)) return;
       const d = e.data;
@@ -2196,6 +2338,20 @@
     addEventListener("focus", claim);
     pane.lastPath = location.pathname;
     toShell("hello", { path: location.pathname });
+  }
+  function logStart() {
+    if (role === "normal" && !isPhone()) return;
+    let extra = "";
+    try {
+      const q = new URLSearchParams((role === "shell" ? window : window.top).location.search);
+      const [pa, pb] = (q.get("kbd-split") || "").split(",");
+      if (pa) extra = ` shell a=${hp(cleanPath(pa))} b=${hp(cleanPath(pb))} f=${q.get("f") || "-"}`;
+    } catch {
+    }
+    slog("start", `nav=${navType()} path=${hp(location.pathname)}${extra}`);
+  }
+  function autoSplitDump(why) {
+    slog("reload-noticed", why);
   }
   function splitPane(dir, quiet = false) {
     if (role !== "pane") {
@@ -2224,7 +2380,7 @@
   function splitLine() {
     const focus = `hasFocus=${document.hasFocus()}`;
     if (role === "shell") {
-      return `split: role=shell active=${sh.active} hello a=${sh.hello.a} b=${sh.hello.b} noHello=[${sh.noHello}] paths a=${sh.path.a} b=${sh.path.b} ${focus}; ${shellInfo()}`;
+      return `split: role=shell active=${sh.active} hello a=${sh.hello.a} b=${sh.hello.b} noHello=[${sh.noHello}] paths a=${hp(sh.path.a)} b=${hp(sh.path.b)} ${focus}; ${shellInfo()}`;
     }
     if (role === "pane") {
       const s = pane.shell;
@@ -2426,6 +2582,7 @@
     L2.push(`page popup (keys go to the page while set): ${pop ? cut(sig(pop), 160) : "none"}`);
     const miss = selfCheck();
     L2.push(`self-check: ${fullscreenNote() || (miss.length ? "missing " + miss.join(", ") : "ok")}`);
+    L2.push("", "split log:", ...splitLogLines().length ? splitLogLines().map((x) => "  " + x) : ["  (empty)"]);
     L2.push("", "## composer candidates");
     for (const el of document.querySelectorAll('textarea, input, [contenteditable], [role="textbox"]')) {
       if (isOurs(el)) continue;
@@ -2797,7 +2954,7 @@
   }
 
   // src/actions.ts
-  var VERSION = true ? "0.1.2612201415" : "dev";
+  var VERSION = true ? "0.1.2612201522" : "dev";
   var LINE2 = 56;
   var frame2 = () => new Promise((r) => requestAnimationFrame(() => r()));
   var scrollGen = 0;
@@ -3459,6 +3616,7 @@
   }
   if (!window.__kbdClaude) {
     window.__kbdClaude = true;
+    logStart();
     if (role === "shell") {
       startShell();
     } else {

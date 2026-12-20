@@ -11,6 +11,7 @@ import { composer, composerEmpty } from './dom';
 import { refreshChip } from './mode';
 import { settleMode } from './nav';
 import { previousPath } from './pins';
+import { hp, logLifecycle, navType, setLogRole, slog, splitLogLines, viewFacts } from './splitlog';
 import { startZoomGuard } from './touch';
 import { mk, setPaneInactive, toast } from './ui';
 
@@ -22,6 +23,10 @@ const NO_UL = '#no_universal_links';
 const STAY_KEY = 'kbd-claude.stay-single';
 const STABLE_MS = 400;
 const HELLO_MS = 8000;
+const GRACE_MS = 1500; // after the page is visible again, orientation is not trusted for this long
+const PAIR_KEY = 'kbd-claude.split-pair';
+const PAIR_TTL_MS = 30 * 60 * 1000;
+const PANE_OLD_MS = 5000;
 const MIN_W = 600;
 const Z = '2147483647';
 const SIDE: Record<Id, string> = { a: '左', b: '右' };
@@ -35,6 +40,7 @@ function computeRole(): Role {
   return 'frame';
 }
 export const role: Role = computeRole();
+setLogRole(role === 'pane' ? 'pane-' + window.name.slice(-1) : role);
 const myId = (): Id | null => (role === 'pane' ? (window.name.slice(-1) as Id) : null);
 /** "pane-a" / "pane-b" inside a pane, else "" (dump file names). */
 export const paneName = (): string => (role === 'pane' ? 'pane-' + myId() : '');
@@ -50,6 +56,50 @@ const PHONE_MAX = 500;
 const isPhone = (): boolean => Math.min(screen.width, screen.height) < PHONE_MAX;
 const stayFlag = (): boolean => { try { return sessionStorage.getItem(STAY_KEY) === '1'; } catch { return false; } };
 function setStay(on: boolean): void { try { if (on) sessionStorage.setItem(STAY_KEY, '1'); else sessionStorage.removeItem(STAY_KEY); } catch { /* no storage */ } }
+
+interface Pair { a: string; b: string; f: Id; at: number }
+/** The pair the shell had when it left because of portrait: sessionStorage, so it is per tab. */
+function savePair(): void {
+  try { sessionStorage.setItem(PAIR_KEY, JSON.stringify({ a: sh.path.a, b: sh.path.b, f: sh.active, at: Date.now() })); } catch { /* no storage */ }
+}
+function clearPair(): void { try { sessionStorage.removeItem(PAIR_KEY); } catch { /* no storage */ } }
+/** The saved pair, if it is fresh and `here` is its active pane's path (i.e. we are looking at the same session as when we left). */
+function savedPairFor(here: string): Pair | null {
+  try {
+    const v = JSON.parse(sessionStorage.getItem(PAIR_KEY) || 'null') as Pair | null;
+    if (!v || typeof v.at !== 'number' || Date.now() - v.at > PAIR_TTL_MS || (v.f !== 'a' && v.f !== 'b')) return null;
+    const a = cleanPath(v.a), b = cleanPath(v.b);
+    return (v.f === 'a' ? a : b) === here ? { a, b, f: v.f, at: v.at } : null;
+  } catch { return null; }
+}
+
+/** Orientation watcher shared by the normal page and the shell. Changes while the page is hidden (lock screen, app switcher, Control Centre)
+ * are ignored; after the page is visible again (visibilitychange / bfcache pageshow) nothing is decided for GRACE_MS. */
+function watchOrientation(onStable: (rearm: (ms: number) => void) => void): void {
+  const mq = matchMedia('(orientation: landscape)');
+  let t = 0, quietUntil = 0;
+  const visible = (): boolean => document.visibilityState === 'visible';
+  const arm = (ms: number): void => { clearTimeout(t); t = window.setTimeout(fire, ms); };
+  const fire = (): void => {
+    if (!visible()) return;
+    const wait = quietUntil - Date.now();
+    if (wait > 0) { arm(wait + 20); return; }
+    onStable(arm);
+  };
+  let lastIgnored = '';
+  const changed = (): void => {
+    if (visible()) { arm(STABLE_MS); return; }
+    clearTimeout(t);
+    const f = viewFacts();
+    if (f !== lastIgnored) { lastIgnored = f; slog('orientation change ignored (page hidden)', f); }
+  };
+  const back = (): void => { quietUntil = Date.now() + GRACE_MS; arm(GRACE_MS + 20); };
+  mq.addEventListener?.('change', changed);
+  addEventListener('resize', changed);
+  document.addEventListener('visibilitychange', () => { if (visible()) back(); else clearTimeout(t); });
+  addEventListener('pageshow', (e) => { if ((e as PageTransitionEvent).persisted) back(); });
+  if (visible()) arm(STABLE_MS);
+}
 
 interface ShellState { active: Id; hello: Record<Id, boolean>; noHello: Id[]; info?: string }
 const isMsg = (e: MessageEvent): boolean => e.origin === location.origin && !!e.data && e.data.kbd === TAG;
@@ -67,28 +117,29 @@ export function trySplit(manual: boolean): void {
   if (!manual && !composerEmpty()) { toast('下書きがあるので 2 画面にしません（C-w v で切替）', 3200); return; }
   if (manual) setStay(false);
   const here = location.pathname;
+  const saved = savedPairFor(here);
+  if (saved) {
+    slog('trySplit', `${manual ? 'manual' : 'auto'} reused=true a=${hp(saved.a)} b=${hp(saved.b)} f=${saved.f}`);
+    location.replace(splitUrl(saved.a, saved.b, saved.f));
+    return;
+  }
   const cur = /^\/code\/session_/.test(here) ? here : null;
   const other = previousPath(cur) || '/code';
-  location.replace(splitUrl(here, other === here ? '/code' : other, 'a'));
+  const b = other === here ? '/code' : other;
+  slog('trySplit', `${manual ? 'manual' : 'auto'} reused=false a=${hp(here)} b=${hp(b)} f=a`);
+  location.replace(splitUrl(here, b, 'a'));
 }
 
 export function startSplitWatch(): void {
   if (role !== 'normal' || !isPhone()) return;
   watchStart = Date.now();
-  const mq = matchMedia('(orientation: landscape)');
-  let t = 0;
-  const settle = (): void => {
-    clearTimeout(t);
-    t = window.setTimeout(function again() {
-      if (!isLandscape()) return;
-      // right after a load the app may not have drawn its composer (and a draft) yet: give it a few seconds
-      if (/^\/code(\/|$)/.test(location.pathname) && !composer() && Date.now() - watchStart < 5000) { t = window.setTimeout(again, 300); return; }
-      trySplit(false);
-    }, STABLE_MS);
-  };
-  mq.addEventListener?.('change', settle);
-  addEventListener('resize', settle);
-  settle();
+  logLifecycle();
+  watchOrientation(function again(rearm) {
+    if (!isLandscape()) return;
+    // right after a load the app may not have drawn its composer (and a draft) yet: give it a few seconds
+    if (/^\/code(\/|$)/.test(location.pathname) && !composer() && Date.now() - watchStart < 5000) { rearm(300); return; }
+    trySplit(false);
+  });
 }
 
 /* ================= shell ================= */
@@ -143,8 +194,9 @@ function activate(id: Id): void {
   sync(id);
   mirror();
 }
-function leave(sticky: boolean): void {
-  if (sticky) setStay(true);
+function leave(sticky: boolean, reason: string): void {
+  if (sticky) { setStay(true); clearPair(); } else savePair();
+  slog('leave', `reason=${reason} ${viewFacts()} a=${hp(sh.path.a)} b=${hp(sh.path.b)} f=${sh.active}`);
   location.replace(sh.path[sh.active] + NO_UL);
 }
 
@@ -157,7 +209,11 @@ function onShellMessage(e: MessageEvent): void {
     case 'hello':
       sh.hello[id] = true;
       sh.noHello = sh.noHello.filter((x) => x !== id);
-      if (d.path) sh.path[id] = cleanPath(d.path);
+      if (d.path) {
+        const np = cleanPath(d.path);
+        if (np !== sh.path[id]) slog('hello', `pane-${id} path differs from the shell's: ${hp(sh.path[id])} -> ${hp(np)}`);
+        sh.path[id] = np;
+      }
       if (id === sh.active) { try { sh.frames[id]?.contentWindow?.focus(); } catch { /* ignore */ } }
       sync();
       mirror();
@@ -174,7 +230,7 @@ function onShellMessage(e: MessageEvent): void {
       else if (d.dir === 'other') activate(sh.active === 'a' ? 'b' : 'a');
       break;
     case 'only':
-      leave(true);
+      leave(true, 'C-w o');
       break;
   }
 }
@@ -228,12 +284,11 @@ export function startShell(): void {
 
   window.addEventListener('message', onShellMessage);
   // back to one screen once the phone has stayed upright for 400 ms
-  const mq = matchMedia('(orientation: landscape)');
-  let t = 0;
-  const settle = (): void => { clearTimeout(t); t = window.setTimeout(() => { if (!isLandscape()) leave(false); }, STABLE_MS); };
-  mq.addEventListener?.('change', settle);
-  addEventListener('resize', settle);
-  settle();
+  // (changes while the page is hidden, and for 1.5 s after it is visible again, do not count: see watchOrientation)
+  logLifecycle();
+  watchOrientation(() => { if (!isLandscape()) leave(false, 'portrait'); });
+
+  if (navType() === 'reload') autoSplitDump('the shell was reloaded');
 
   setTimeout(() => {
     for (const id of ['a', 'b'] as Id[]) if (!sh.hello[id]) sh.noHello.push(id);
@@ -271,6 +326,12 @@ export function notifyPath(): void {
 }
 
 export function startPane(): void {
+  let age = -1;
+  try { age = Math.round(Date.now() - parent.performance.timeOrigin); } catch { /* cross-origin */ }
+  if (age > PANE_OLD_MS) {
+    slog('pane-reload', `the iframe loaded while its shell is ${Math.round(age / 1000)}s old nav=${navType()}`);
+    if (navType() === 'reload' || navType() === 'back_forward') autoSplitDump(`pane ${window.name.slice(-1)} reloaded by itself (nav=${navType()}, shell age ${Math.round(age / 1000)}s)`);
+  }
   addEventListener('message', (e: MessageEvent) => {
     if (e.source !== parent || !isMsg(e)) return;
     const d = e.data as { type: string; settle?: boolean; state?: ShellState };
@@ -284,6 +345,23 @@ export function startPane(): void {
   addEventListener('focus', claim);
   pane.lastPath = location.pathname;
   toShell('hello', { path: location.pathname });
+}
+
+/** Page start for the split log (called once per frame from main.ts). */
+export function logStart(): void {
+  if (role === 'normal' && !isPhone()) return;
+  let extra = '';
+  try {
+    const q = new URLSearchParams((role === 'shell' ? window : window.top!).location.search);
+    const [pa, pb] = (q.get('kbd-split') || '').split(',');
+    if (pa) extra = ` shell a=${hp(cleanPath(pa))} b=${hp(cleanPath(pb))} f=${q.get('f') || '-'}`;
+  } catch { /* cross-origin top */ }
+  slog('start', `nav=${navType()} path=${hp(location.pathname)}${extra}`);
+}
+
+/** A reload nobody asked for: noted in the split log (shown by the `D` dump). */
+function autoSplitDump(why: string): void {
+  slog('reload-noticed', why);
 }
 
 /* ================= keys ================= */
@@ -309,7 +387,7 @@ export function splitNow(): void {
 export function splitLine(): string {
   const focus = `hasFocus=${document.hasFocus()}`;
   if (role === 'shell') {
-    return `split: role=shell active=${sh.active} hello a=${sh.hello.a} b=${sh.hello.b} noHello=[${sh.noHello}] paths a=${sh.path.a} b=${sh.path.b} ${focus}; ${shellInfo()}`;
+    return `split: role=shell active=${sh.active} hello a=${sh.hello.a} b=${sh.hello.b} noHello=[${sh.noHello}] paths a=${hp(sh.path.a)} b=${hp(sh.path.b)} ${focus}; ${shellInfo()}`;
   }
   if (role === 'pane') {
     const s = pane.shell;

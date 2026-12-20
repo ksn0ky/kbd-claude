@@ -297,6 +297,23 @@ After a pending prefix the next key goes to the sequence lookup, never to the Ct
 
 Dump: `split: role=normal|shell|pane-a|pane-b …` with hello per pane, the active pane and `hasFocus`.
 
+**Unwanted reloads / "sent to another session" (`split.ts`, `splitlog.ts`).** iOS sends portrait-shaped resizes while the page is hidden (lock screen, app switcher,
+Control Centre, coming back from another app). Both the shell and the normal page's split watch go through one `watchOrientation()`:
+- orientation / resize changes while `document.visibilityState !== 'visible'` are ignored (logged as `orientation change ignored`);
+- after `visibilitychange` to visible, or a bfcache `pageshow` (`persisted`), nothing is decided for 1.5 s; the state is re-evaluated after that;
+- a real rotation to portrait while visible still leaves after the 400 ms stable time.
+
+Same pair back: when the shell leaves because of portrait (not `C-w o`) it saves `{a, b, f, at}` in `sessionStorage['kbd-claude.split-pair']`. `trySplit` (auto or `C-w v`)
+reuses it (same A, B and f) when it is younger than 30 min and the current path equals the saved active pane's path; any other path means a new pair. `C-w o` clears it.
+
+Split log: a ring buffer of the last 40 lines in `localStorage['kbd-claude.splitlog']` (the shell and both panes write to it), `<ISO time> <normal|shell|pane-a|pane-b> <event> <facts>`.
+Events: `start` (navigation type, path, the shell's A/B/f), `leave`, `trySplit`, `visibilitychange`, `pagehide` / `pageshow`, `pane-reload`, `hello` (a pane's path differs from the shell's),
+`banner reloadOnce`, and `reload-noticed` (a shell started with nav type `reload`, or a pane reloaded itself). Paths are hashed (`/code/session_<6-char FNV-1a>`), never raw.
+The `D` dump has a `split log:` section.
+
+Tests: `test/reload.mjs` (`BUILD=<file>` runs it against another build). Headless Chromium sends no resize / media-query events to the shell (it called `window.stop()`) and updates `innerWidth` late,
+so the test sets the viewport, waits for `innerWidth`, then dispatches the `resize` itself; "hidden" is `Object.defineProperty(document, 'visibilityState', …)` plus a `visibilitychange` event.
+
 Tests: `test/split.mjs` (fixture served on every claude.ai path, script via `context.addInitScript` into every frame; the fixture sets
 `window.__appBooted`). Playwright notes: do not use `hasTouch`/`isMobile` there (touch emulation wipes a document that called `window.stop()`), and the shell
 never fires `load`, so reload it with `waitUntil: 'commit'`.

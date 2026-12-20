@@ -4,6 +4,7 @@
  */
 import { BANNER_META, bannerLine, urlGuard } from './banner';
 import { splitLine } from './split';
+import { splitLogLines } from './splitlog';
 import { usageLine } from './usage';
 import { styleProbeLines, touchLine } from './skin';
 import { dialogLine } from './dialog';
@@ -122,6 +123,8 @@ export function dump(version: string): string {
   L.push(`page popup (keys go to the page while set): ${pop ? cut(sig(pop), 160) : 'none'}`);
   const miss = selfCheck();
   L.push(`self-check: ${fullscreenNote() || (miss.length ? 'missing ' + miss.join(', ') : 'ok')}`);
+
+  L.push('', 'split log:', ...(splitLogLines().length ? splitLogLines().map((x) => '  ' + x) : ['  (empty)']));
 
   L.push('', '## composer candidates');
   for (const el of document.querySelectorAll('textarea, input, [contenteditable], [role="textbox"]')) {

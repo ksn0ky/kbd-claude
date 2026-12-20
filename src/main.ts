@@ -19,7 +19,7 @@ import type { Act } from './keymap';
 import { filterFocused, filterEmpty, filterInput, leaveFilter, listChoice, openFilter, refreshOpenList, togglePinSelected } from './lists';
 import { mode, refreshChip, selfState } from './mode';
 import { settleMode, trackVisit } from './nav';
-import { notifyPath, paneInactive, role, startPane, startShell, startSplitWatch } from './split';
+import { logStart, notifyPath, paneInactive, role, startPane, startShell, startSplitWatch } from './split';
 import { startTouch } from './touch';
 import { usageChanged } from './skin';
 import { startUsage } from './usage';
@@ -269,6 +269,7 @@ function start(): void {
 // Runs at document-start: the key listener must come before the page's own, and the app banners must go before Safari looks.
 if (!(window as unknown as { __kbdClaude?: boolean }).__kbdClaude) {
   (window as unknown as { __kbdClaude?: boolean }).__kbdClaude = true;
+  logStart();
   if (role === 'shell') {
     startShell(); // the two-pane frame: no official app, no keys (they go to the panes)
   } else {

@@ -1,6 +1,13 @@
 # Changelog / 変更履歴
 
-## v0.1.2612201415 (2026-12-20)
+## v0.1.2612201522 (2026-12-20)
+
+- **Split view: no more unwanted reloads.** Orientation changes while the page is hidden (lock screen, app switcher) are ignored. After coming back, nothing is decided for 1.5 s. When you rotate back to landscape, the same pair of sessions and the same active pane come back.
+  **2 画面: 勝手なリロードを防止。** 画面が見えていない間（ロック画面・アプリ切り替え）の向きの変化を無視します。戻ってから 1.5 秒は判断しません。横に戻したときは、同じセッションの組と、同じ選択中の画面に戻ります。
+- **Split log.** The `D` dump now has a "split log" section, with session ids hashed. It helps find the cause of a reload.
+  **分割ログ。** `D` のダンプに「split log」欄を追加しました（セッション ID はハッシュ化）。リロードの原因調査に使えます。
+
+## v0.1.2612201415 (2026-12-20) — first public release / 最初の公開版
 
 First public release of **kbd-claude**, a userscript for the iOS **Userscripts** app. It lets you use claude.ai/code on iPhone Safari with a hardware keyboard only.
 **kbd-claude** の最初の公開版です。iPhone の Safari で、claude.ai/code を外付けキーボードだけで操作するための Userscript です（iOS の **Userscripts** アプリ用）。

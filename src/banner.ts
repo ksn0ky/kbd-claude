@@ -3,6 +3,7 @@
  * itself from <meta name="apple-itunes-app">. It is not a DOM element, so CSS cannot hide it: the meta
  * has to be gone before Safari reads it. Hence @run-at document-start and an observer during parsing.
  */
+import { slog } from './splitlog';
 export const BANNER_META = 'meta[name="apple-itunes-app" i]';
 const RELOAD_KEY = 'kbd-claude.bannerReload';
 const RELOAD_GAP_MS = 2 * 60 * 1000;
@@ -36,6 +37,7 @@ function reloadOnce(): void {
     sessionStorage.setItem(RELOAD_KEY, String(Date.now()));
   } catch { banner.reload = 'unavailable'; return; } // no storage: no way to prevent a loop
   banner.reload = 'yes';
+  slog('banner reloadOnce', 'location.reload');
   location.reload();
 }
 

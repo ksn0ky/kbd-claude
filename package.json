@@ -11,7 +11,7 @@
     "build": "KBD_UPDATE_BASE=${KBD_UPDATE_BASE-https://raw.githubusercontent.com/ksn0ky/kbd-claude/main/dist} node build.mjs",
     "build:local": "node build.mjs",
     "test:unit": "node --test --test-timeout=30000 \"test/unit/*.test.js\"",
-    "test": "npm run build && npm run test:unit && node test/probe.mjs && node test/code.mjs && node test/touch.mjs && node test/split.mjs && node test/usage.mjs && node test/quiet.mjs && node test/filter.mjs"
+    "test": "npm run build && npm run test:unit && node test/probe.mjs && node test/code.mjs && node test/touch.mjs && node test/split.mjs && node test/usage.mjs && node test/quiet.mjs && node test/filter.mjs && node test/reload.mjs"
   },
   "devDependencies": {
     "esbuild": "^0.28.2"
