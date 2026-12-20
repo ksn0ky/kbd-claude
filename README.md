@@ -6,7 +6,7 @@ Vim-style keyboard control and touch fixes for **claude.ai/code** in iOS / iPadO
 
 ## English summary
 
-kbd-claude lets you drive claude.ai/code with a hardware keyboard only: modal keys (INS / NOR / ASK / LST / TXT / POP), jumping between your pinned sessions, answering the question card by number, a landscape two-pane view for iPhone, a remaining-usage readout in a small chip, a coloured frame showing the current mode, and touch fixes (swipe to open the session list, bigger tap targets, no page jiggle).
+kbd-claude lets you drive claude.ai/code with a hardware keyboard only: modal keys (INS / NOR / ASK / LST / TXT / POP), jumping between your pinned sessions, a `/` filter in the session list, answering the question card by number, a landscape two-pane view for iPhone, a remaining-usage readout in a small chip, a coloured frame showing the current mode, and touch fixes (swipe to open the session list, bigger tap targets, no page jiggle).
 
 - Install: install the Userscripts app, enable it in Safari, open the raw `dist/kbd-claude.user.js` URL, then use the "ぁあ" (page) menu in Safari and choose Userscripts to install it. Press `K` on claude.ai/code for the key list.
 - The script reads and clicks the page's own elements, so it can break whenever claude.ai changes its markup.
@@ -29,9 +29,9 @@ claude.ai/code を、外付けキーボードだけで操作できるように�
 | INS | 入力欄にフォーカス中 | ほぼ全部のキーは公式画面へ。`Esc` / `Ctrl+[` / `Cmd+.` で NOR へ |
 | NOR | 通常 | `j k g G` などで読み進める。数字を先に打つと回数指定 |
 | ASK | 公式の質問カードが出ている | `j k` で選び、数字キーか `Enter` で決める |
-| LST | 自前のセッション一覧 | `j k`、数字、`Enter`、`p`（ピン）、`q`（閉じる） |
+| LST | 自前のセッション一覧 | `j k`、数字、`Enter`、`p`（ピン）、`/`（絞り込み）、`q`（閉じる） |
 | TXT | ヘルプ／ダンプの文字表示 | スクロール、`y` でコピー、`q` で閉じる |
-| POP | 公式のメニュー／ダイアログが開いている | 閉じるまでキーは公式へ |
+| POP | 公式のメニュー／ダイアログが開いている | メニューではキーは公式へ。ボタンのあるダイアログ（quiet hours の全画面など）は `j k` / `Tab` で選び `Enter` で押す |
 
 どのキーでも `K` でキー一覧が開きます。
 
@@ -49,7 +49,7 @@ claude.ai/code を、外付けキーボードだけで操作できるように�
 | `e` | 新しいセッション |
 | `p` | 今のセッションを公式のピン留め／解除 |
 | `q` | 公式のピンを外して次のピンへ |
-| `h` `l` / `H` `L` / `C-w w` `C-w W` | 前／次の公式のピンへ |
+| `h` `l` / `H` `L` / `C-Tab` `C-S-Tab` | 前／次の公式のピンへ（1 画面のときは `C-w C-w` でも次へ） |
 | `C-w p` | 直前に見ていたセッションへ |
 | `s` | セッション一覧（公式のピン優先、最近動いた順） |
 | `r` | 入力待ちのセッションへ |
@@ -57,7 +57,7 @@ claude.ai/code を、外付けキーボードだけで操作できるように�
 | `m` | 残りの使用量（5 時間・週ごと、リセット時刻つき） |
 | `z a` | 画面中央のツール行を開閉 |
 | `y y` | 画面中央のメッセージをコピー |
-| `C-w h` `C-w l` / `C-w o` / `C-w v` | 2 画面: 左右の画面へ／1 画面に戻す／今すぐ 2 画面 |
+| `C-w C-w` / `C-w h` `C-w l` / `C-w o` / `C-w v` | 2 画面: もう片方の画面へ／左右の画面へ／1 画面に戻す／今すぐ 2 画面 |
 | `D` | 画面の骨組み（文字は伏せたもの）をダンプしてコピー。不具合報告用 |
 | `K` | キー一覧 |
 
@@ -65,13 +65,17 @@ claude.ai/code を、外付けキーボードだけで操作できるように�
 
 claude.ai 自身のピン留め機能を使います（自前のピン一覧は持ちません）。`p` で公式のメニュー経由でピン留め／解除し、`h` `l` や `N g` でピンしたセッションを順に渡り歩けます。
 
+### セッション一覧の絞り込み
+
+`s`（セッション一覧）や `r`（入力待ち）で `/` を押すと入力欄が出て、打った文字を含むセッションだけに絞り込みます（大文字小文字を区別しない、日本語可、前方一致を上に）。`↑` `↓` / `C-j` `C-k` / `C-n` `C-p` で選び `Enter` で開きます。`Esc` は 1 回目で入力欄を抜け（絞り込みは保持）、2 回目で解除、3 回目で一覧を閉じます。
+
 ### ASK カード
 
 公式の質問カード（選択肢つき）が出ると自動で ASK になり、`j k`、数字キー、`Enter` で答えられます。実行を止めずに質問から離れることもできます。
 
 ### 横向き 2 画面表示
 
-iPhone を横向きにすると、2 つのセッションを左右に並べて表示します（短辺 500 px 未満のとき自動。iPad やデスクトップでは自動では分割しません）。`C-w h` / `C-w l` で画面を切り替え、`C-w o` で 1 画面に戻します。
+iPhone を横向きにすると、2 つのセッションを左右に並べて表示します（短辺 500 px 未満のとき自動。iPad やデスクトップでは自動では分割しません）。`C-w C-w`（Vim と同じ）でもう片方の画面へ、`C-w h` / `C-w l` で左右の画面へ切り替え、`C-w o` で 1 画面に戻します。画面をタップしても切り替わります。
 
 ### 残り使用率をチップに常時表示
 
@@ -105,7 +109,7 @@ iPhone を横向きにすると、2 つのセッションを左右に並べて�
 ```sh
 npm install        # esbuild（テストには Playwright と Chromium が別途必要）
 npm run build      # dist/kbd-claude.user.js と dist/kbd-claude.meta.js を生成
-npm test           # build + unit + probe / code / touch / split / usage（順番に実行）
+npm test           # build + unit + probe / code / touch / split / usage / quiet / filter（順番に実行）
 npm run test:unit  # test/unit のみ
 ```
 
