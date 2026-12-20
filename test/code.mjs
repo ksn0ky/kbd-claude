@@ -1,6 +1,6 @@
 // Keyboard-only behaviour tables for the stage B userscript against fixture-code.html, served as
 // https://claude.ai/code/... (docs/USERSCRIPT.md section 8). 390x844 and 430x932.
-// Run: npm run build:userscript && node userscript/test/code.mjs
+// Run: npm run build && node test/code.mjs
 import { loadPlaywright } from './lib.mjs';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';

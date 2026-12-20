@@ -131,7 +131,7 @@ that selector and record it for the dump).
   `page.route`; inject the built user.js with `addInitScript` (same as `test/probe.mjs`);
   drive touches with CDP `Input.dispatchTouchEvent` (touchStart / several touchMove / touchEnd with
   timestamps so velocity can be tested). Load Playwright via `loadPlaywright()` from
-  `test/e2e/lib.mjs`; never run `playwright install`. Check:
+  `test/lib.mjs`; never run `playwright install`. Check:
   1. swipe right from x=60 by 60 % width → sidebar open, trigger clicked once;
   2. mid-drag (before release) the sheet's rect.left ≈ L0 + dx (±3 px);
   3. short slow swipe (20 % width, slow) → stays shut, no click, sheet back at L0, no leftover inline

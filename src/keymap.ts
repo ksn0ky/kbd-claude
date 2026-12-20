@@ -10,10 +10,10 @@ export type Mode = 'INS' | 'NOR' | 'ASK' | 'LST' | 'TXT' | 'POP';
 export type Act =
   | 'down' | 'up' | 'halfDown' | 'halfUp' | 'pageDown' | 'pageUp' | 'top' | 'bottom' | 'rowPrev' | 'rowNext'
   | 'send' | 'focusComposer' | 'newSession' | 'pinToggle' | 'pinUnpinNext' | 'pinPrev' | 'pinNext' | 'lastVisited'
-  | 'paneLeft' | 'paneRight' | 'splitOnly' | 'splitNow' | 'listSessions' | 'listWaiting' | 'rewind' | 'usage' | 'toggleRow' | 'yank'
+  | 'paneOther' | 'paneLeft' | 'paneRight' | 'splitOnly' | 'splitNow' | 'listSessions' | 'listWaiting' | 'rewind' | 'usage' | 'toggleRow' | 'yank'
   | 'dump' | 'help'
   | 'c.next' | 'c.prev' | 'c.pick' | 'c.first' | 'c.last' | 'c.digit'
-  | 'l.pin' | 'l.close'
+  | 'l.pin' | 'l.close' | 'l.filter'
   | 't.down' | 't.up' | 't.halfDown' | 't.halfUp' | 't.pageDown' | 't.pageUp' | 't.top' | 't.bottom' | 't.left' | 't.right' | 't.copy' | 't.close';
 
 export interface Bind {
@@ -31,6 +31,8 @@ export interface Bind {
 
 const NOR: Mode[] = ['NOR'];
 const CHOICE: Mode[] = ['ASK', 'LST'];
+/** Window keys (C-w ...) also work while an official popup or card is open, so a stuck pane can always be left. */
+const WIN: Mode[] = ['NOR', 'ASK', 'POP'];
 
 export const TABLE: Bind[] = [
   { act: 'down', modes: NOR, keys: ['j', 'ArrowDown'], desc: '1 行下へ（数字で N 行。末尾で質問があれば回答へ）' },
@@ -49,12 +51,13 @@ export const TABLE: Bind[] = [
   { act: 'pinToggle', modes: NOR, keys: ['p'], desc: '今のセッションを公式のピン留め／解除' },
   { act: 'pinUnpinNext', modes: NOR, keys: ['q'], desc: '公式のピンを外して次のピンへ（無ければ新規）' },
   { act: 'pinPrev', modes: NOR, keys: ['h', 'H', 'C-S-Tab', 'C-w W'], ins: ['C-S-Tab'], insEmpty: ['C-w W'], desc: '前の公式のピンへ' },
-  { act: 'pinNext', modes: NOR, keys: ['l', 'L', 'C-Tab', 'C-w C-w', 'C-w w'], ins: ['C-Tab'], insEmpty: ['C-w C-w', 'C-w w'], desc: '次の公式のピンへ' },
-  { act: 'lastVisited', modes: NOR, keys: ['C-w p'], insEmpty: ['C-w p'], desc: '直前に見ていたセッションへ' },
-  { act: 'paneLeft', modes: NOR, keys: ['C-w h', 'C-w ArrowLeft', 'C-w C-h'], insEmpty: ['C-w h', 'C-w ArrowLeft', 'C-w C-h'], desc: '2 画面: 左の画面へ（横向き）' },
-  { act: 'paneRight', modes: NOR, keys: ['C-w l', 'C-w ArrowRight', 'C-w C-l'], insEmpty: ['C-w l', 'C-w ArrowRight', 'C-w C-l'], desc: '2 画面: 右の画面へ（横向き）' },
-  { act: 'splitOnly', modes: NOR, keys: ['C-w o'], insEmpty: ['C-w o'], desc: '1 画面に戻す（このタブでは自動で 2 画面にしない）' },
-  { act: 'splitNow', modes: NOR, keys: ['C-w v'], insEmpty: ['C-w v'], desc: '今すぐ 2 画面にする（横向きのとき。下書きがあっても）' },
+  { act: 'pinNext', modes: NOR, keys: ['l', 'L', 'C-Tab'], ins: ['C-Tab'], desc: '次の公式のピンへ' },
+  { act: 'paneOther', modes: WIN, keys: ['C-w C-w', 'C-w w'], insEmpty: ['C-w C-w', 'C-w w'], desc: '2 画面: もう片方の画面へ（1 画面では次の公式のピンへ）' },
+  { act: 'lastVisited', modes: WIN, keys: ['C-w p'], insEmpty: ['C-w p'], desc: '直前に見ていたセッションへ' },
+  { act: 'paneLeft', modes: WIN, keys: ['C-w h', 'C-w ArrowLeft', 'C-w C-h'], insEmpty: ['C-w h', 'C-w ArrowLeft', 'C-w C-h'], desc: '2 画面: 左の画面へ（横向き）' },
+  { act: 'paneRight', modes: WIN, keys: ['C-w l', 'C-w ArrowRight', 'C-w C-l'], insEmpty: ['C-w l', 'C-w ArrowRight', 'C-w C-l'], desc: '2 画面: 右の画面へ（横向き）' },
+  { act: 'splitOnly', modes: WIN, keys: ['C-w o'], insEmpty: ['C-w o'], desc: '1 画面に戻す（このタブでは自動で 2 画面にしない）' },
+  { act: 'splitNow', modes: WIN, keys: ['C-w v'], insEmpty: ['C-w v'], desc: '今すぐ 2 画面にする（横向きのとき。下書きがあっても）' },
   { act: 'listSessions', modes: NOR, keys: ['s'], desc: 'セッション一覧（公式のピン優先）' },
   { act: 'listWaiting', modes: NOR, keys: ['r'], desc: '入力待ちのセッションへ' },
   { act: 'rewind', modes: NOR, keys: ['u'], desc: '画面中央のユーザー発言まで巻き戻し' },
@@ -68,8 +71,12 @@ export const TABLE: Bind[] = [
   { act: 'c.pick', modes: CHOICE, keys: ['Enter', 'Space'], desc: '今の選択肢を選ぶ' },
   { act: 'c.first', modes: CHOICE, keys: ['g'], desc: '先頭へ（質問では離れて先頭までスクロール）' },
   { act: 'c.last', modes: CHOICE, keys: ['G'], desc: '最後の選択肢へ' },
+  { act: 'c.next', modes: ['POP'], keys: ['j', 'ArrowDown', 'Tab', 'C-j'], desc: '公式のダイアログ（メニュー以外）: 次のボタン（末尾から先頭へ回る）' },
+  { act: 'c.prev', modes: ['POP'], keys: ['k', 'ArrowUp', 'S-Tab', 'C-k'], desc: '公式のダイアログ: 前のボタン（先頭から末尾へ回る）' },
+  { act: 'c.pick', modes: ['POP'], keys: ['Enter', 'Space'], desc: '公式のダイアログ: 今のボタンを押す（全画面の案内は「Open」系のボタンから始まる）' },
   { act: 'l.pin', modes: ['LST'], keys: ['p'], desc: '選択中のセッションを公式のピン留め／解除' },
   { act: 'l.close', modes: ['LST'], keys: ['q'], desc: '一覧を閉じる' },
+  { act: 'l.filter', modes: ['LST'], keys: ['/'], desc: '絞り込み（タイトルの部分一致。前方一致が先頭。数字・j/k・p は絞り込み後の行に効く）' },
 
   { act: 't.down', modes: ['TXT'], keys: ['j', 'ArrowDown'], desc: '3 行下へ' },
   { act: 't.up', modes: ['TXT'], keys: ['k', 'ArrowUp'], desc: '3 行上へ' },
@@ -93,9 +100,12 @@ const ESC_HELP: Array<{ modes: Mode[]; keys: string; desc: string }> = [
   { modes: ['INS'], keys: 'Esc / C-[ / Cmd+.', desc: '入力欄から出る（下書きは残る。質問があれば回答へ）' },
   { modes: ['NOR'], keys: 'Esc / C-[ / Cmd+.', desc: '実行中なら 2 回押して停止（1 回目は確認のみ）' },
   { modes: ['ASK'], keys: 'Esc / C-[ / Cmd+.', desc: '質問から離れる（実行は止めない）' },
-  { modes: ['LST'], keys: 'Esc / C-[ / Cmd+.', desc: '一覧を閉じる' },
+  { modes: ['LST'], keys: 'Esc / C-[ / Cmd+.', desc: '絞り込み欄にいれば欄を出る（絞り込みは残る）→ 絞り込みを解除 → 一覧を閉じる' },
+  { modes: ['LST'], keys: '絞り込み欄: ↓ ↑ / C-n C-p / C-j C-k', desc: '絞り込み欄にフォーカス中: 絞り込んだ行のカーソル移動（j/k などの文字は欄に入る）' },
+  { modes: ['LST'], keys: '絞り込み欄: Enter', desc: 'カーソルの行を開く（既定は最初の一致。一致なしなら何もしない）' },
+  { modes: ['LST'], keys: '絞り込み欄: Backspace', desc: '欄が空のとき、欄を出る' },
   { modes: ['TXT'], keys: 'Esc / C-[ / Cmd+.', desc: '閉じる' },
-  { modes: ['POP'], keys: 'Esc / C-[ / Cmd+.', desc: '公式のメニューやダイアログを閉じる（サイドバーは閉じるボタン）' },
+  { modes: ['POP'], keys: 'Esc / C-[ / Cmd+.', desc: '公式のメニューやダイアログを閉じる（サイドバーは閉じるボタン。全画面の案内は閉じられず、ヒントを出す）' },
 ];
 
 const parts = (spec: string): string[] => spec.split(' ');
@@ -163,7 +173,7 @@ export function helpItems(version: string, selfMissing: string[], selfNote = '')
   for (const m of ['NOR', 'INS', 'ASK', 'LST', 'TXT', 'POP'] as Mode[]) {
     L.push({ t: 'head', text: MODE_TITLE[m] });
     for (const b of TABLE) {
-      if (m === 'POP' || b.always) continue; // always-keys are listed once, below
+      if (b.always) continue; // always-keys are listed once, below
       const keys = m === 'INS' ? [...(b.ins || []), ...(b.insEmpty || [])] : b.modes.includes(m) ? b.keys : [];
       if (keys.length) row(keys.join(' / ') + (m === 'INS' && b.insEmpty && !b.ins ? ' *' : ''), b.desc);
     }

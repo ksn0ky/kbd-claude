@@ -142,6 +142,7 @@ const RAW: Partial<Record<Act, (c: Ctx) => void>> = {
   pinPrev: () => { void pinStep(-1); },
   pinNext: () => { void pinStep(1); },
   lastVisited,
+  paneOther: () => { if (!splitPane('other', true)) void pinStep(1); },
   paneLeft: () => splitPane('left'),
   paneRight: () => splitPane('right'),
   splitOnly,

@@ -14,6 +14,8 @@ export interface ChoiceCfg {
   /** `g` (default: first item). */
   onG?(): void;
   onEsc(): void;
+  /** j on the last item goes to the first, k on the first to the last (default: stop / onTopEdge). */
+  wrap?: boolean;
 }
 
 export type ChoiceAct = 'next' | 'prev' | 'pick' | 'first' | 'last' | 'digit' | 'esc';
@@ -24,8 +26,8 @@ export function choiceAct(c: ChoiceCfg, act: ChoiceAct, digit = 0): void {
   if (n <= 0) return;
   const i = Math.min(Math.max(c.cursor(), 0), n - 1);
   switch (act) {
-    case 'next': if (i < n - 1) c.setCursor(i + 1); else c.setCursor(i); break; // stops at the last item
-    case 'prev': if (i > 0) c.setCursor(i - 1); else c.onTopEdge?.(); break;
+    case 'next': if (i < n - 1) c.setCursor(i + 1); else c.setCursor(c.wrap ? 0 : i); break; // stops at the last item (unless wrap)
+    case 'prev': if (i > 0) c.setCursor(i - 1); else if (c.wrap) c.setCursor(n - 1); else c.onTopEdge?.(); break;
     case 'pick': c.onPick(i); break;
     case 'first': if (c.onG) c.onG(); else c.setCursor(0); break;
     case 'last': c.setCursor(n - 1); break;

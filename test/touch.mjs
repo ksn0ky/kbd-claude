@@ -1,5 +1,5 @@
 // Touch-layer checks (docs/TOUCH.md §6, §7.4) on a phone look-alike page, 390x844 and 430x932, real CDP touches.
-// Run: npm run build:userscript && node userscript/test/touch.mjs
+// Run: npm run build && node test/touch.mjs
 import { loadPlaywright } from './lib.mjs';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';

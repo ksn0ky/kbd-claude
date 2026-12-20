@@ -1,5 +1,5 @@
 // Always-visible remaining usage (docs/USERSCRIPT.md "Usage") against fixture-code.html. No real claude.ai: every
-// request is answered by this file. Run: npm run build:userscript && node userscript/test/usage.mjs
+// request is answered by this file. Run: npm run build && node test/usage.mjs
 import { loadPlaywright } from './lib.mjs';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';

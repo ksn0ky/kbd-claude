@@ -1,5 +1,5 @@
 // Keyboard-only checks of the v0 userscript on a generic look-alike page (390x844 and 430x932).
-// Run: npm run build:userscript && node userscript/test/probe.mjs
+// Run: npm run build && node test/probe.mjs
 import { loadPlaywright } from './lib.mjs';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';

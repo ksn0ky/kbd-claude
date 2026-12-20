@@ -89,6 +89,7 @@ export function composerEmpty(): boolean {
 export function focusComposer(): boolean {
   const el = composer();
   if (!el) return false;
+  if (popupBesidesSidebar()) return false; // an official dialog / menu is open: never pull focus out from under it (a modal's focus trap would fight us)
   el.focus({ preventScroll: true });
   if (el instanceof HTMLTextAreaElement || el instanceof HTMLInputElement) {
     const n = el.value.length;
@@ -407,11 +408,32 @@ export function pagePopup(): Element | null {
 }
 export const isSidebar = (el: Element | null): boolean => !!el && el === sidebar();
 
+/** An official full-screen dialog (e.g. the "quiet hours" screen) hides the normal page parts on purpose. */
+export const FULLSCREEN_DIALOG = '[data-cds="Dialog"][data-cds-tall-window]';
+const BUTTONS = 'button, a[href], [role="button"]';
+
+/** The popup is a dialog with buttons (not a menu / listbox / the sidebar): our button cursor drives it. */
+export function isButtonDialog(pop: Element | null): boolean {
+  if (!pop || isSidebar(pop)) return false;
+  const role = pop.getAttribute('role');
+  if (role === 'menu' || role === 'listbox') return false;
+  return pop.matches(FULLSCREEN_DIALOG) || role === 'dialog' || role === 'alertdialog';
+}
+/** Visible, enabled clickable elements of a dialog, in document order. */
+export function dialogButtons(pop: Element): HTMLElement[] {
+  return Array.from(pop.querySelectorAll<HTMLElement>(BUTTONS))
+    .filter((el) => !isOurs(el) && !isDisabled(el) && rendered(el));
+}
+/** Index of the primary button: the one whose text says "open", else the first. */
+export function primaryIndex(items: HTMLElement[]): number {
+  const k = items.findIndex((el) => /open/i.test(el.textContent || ''));
+  return k >= 0 ? k : 0;
+}
+export const buttonLabel = (el: Element): string => (el.textContent || el.getAttribute('aria-label') || '').trim().replace(/\s+/g, ' ').slice(0, 40);
+
 /* ---------------------------------------------------------------- self-check */
 
 /** Parts of the page this script depends on that are missing (empty = all found). Only on /code pages. */
-/** An official full-screen dialog (e.g. the "quiet hours" screen) hides the normal page parts on purpose. */
-export const FULLSCREEN_DIALOG = '[data-cds="Dialog"][data-cds-tall-window]';
 /** "" when none is open, else a note naming it (its h1 title). */
 export function fullscreenNote(): string {
   for (const d of document.querySelectorAll<HTMLElement>(FULLSCREEN_DIALOG)) {

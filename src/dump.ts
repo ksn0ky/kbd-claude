@@ -6,6 +6,7 @@ import { BANNER_META, bannerLine, urlGuard } from './banner';
 import { splitLine } from './split';
 import { usageLine } from './usage';
 import { styleProbeLines, touchLine } from './skin';
+import { dialogLine } from './dialog';
 import { composer, fullscreenNote, isOurs, pagePopup, scrollCandidates, scroller, selfCheck, visible } from './dom';
 
 const MAX_LINES = 2500;
@@ -116,6 +117,7 @@ export function dump(version: string): string {
   L.push(touchLine());
   L.push(splitLine());
   L.push(usageLine());
+  L.push(dialogLine());
   const pop = pagePopup();
   L.push(`page popup (keys go to the page while set): ${pop ? cut(sig(pop), 160) : 'none'}`);
   const miss = selfCheck();

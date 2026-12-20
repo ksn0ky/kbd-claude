@@ -1,6 +1,6 @@
 // Landscape two-pane view (docs/USERSCRIPT.md section 10) against fixture-code.html served on every claude.ai path.
 // The script is injected into every frame with context.addInitScript, like the Userscripts app does (no @noframes).
-// Run: npm run build:userscript && node userscript/test/split.mjs
+// Run: npm run build && node test/split.mjs
 import { loadPlaywright } from './lib.mjs';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -132,6 +132,14 @@ check((await frameShadow(pane('b'))).includes('3px') && (await frameShadow(pane(
 await pane('b').evaluate(() => document.activeElement?.blur?.());
 await press('Control+w'); await press('h', 300);
 eq(await fParam(), 'a', 'C-w h after a tap: left again');
+// C-w C-w / C-w w: Vim's window cycle = the other pane (left pane is in NOR here)
+await press('Escape'); await waitMode(pane('a'), 'NOR');
+await press('Control+w'); await press('Control+w', 300);
+eq(await fParam(), 'b', 'C-w C-w: to the other (right) pane');
+check(await waitMode(pane('b'), 'INS'), 'C-w C-w: the right pane settles');
+await press('Control+w'); await press('w', 300);
+eq(await fParam(), 'a', 'INS (empty composer): C-w w back to the left pane');
+eq([await pane('a')?.evaluate(() => location.pathname), await pane('b')?.evaluate(() => location.pathname)].join(), [S(1), S(2)].join(), 'C-w C-w / C-w w did not change any pane\'s session');
 
 /* ===== 5. a session switch inside the right pane updates B and survives a reload ===== */
 await press('Control+w'); await press('ArrowRight', 300);

@@ -327,6 +327,21 @@
     if (document.getElementById('fx-popup')) return;
     document.body.insertAdjacentHTML('beforeend', '<div id="fx-popup" data-cds-overlay="menu" role="menu" data-open><div role="menuitem">/compact</div><div role="menuitem">/clear</div></div>');
   };
+  // the official full-screen "quiet hours" dialog, Base UI style: a modal in a body-level portal with a focus trap (focus that leaves it is pulled back)
+  fx.quiet = (on = true) => {
+    document.querySelector('[data-cds-portal]')?.remove();
+    if (!on) { document.removeEventListener('focusin', trap, true); return; }
+    document.body.insertAdjacentHTML('beforeend', '<div data-cds-portal class="cds-root pointer-events-auto relative"><div id="fx-quiet" data-open aria-labelledby="fx-quiet-h" role="dialog" tabindex="-1" data-base-ui-focusable data-cds-overlay data-cds="Dialog" data-cds-tall-window style="position:fixed;inset:0;z-index:50;background:#fff;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px">' +
+      '<h1 id="fx-quiet-h">It\u2019s quiet hours.</h1><button type="button" data-cds="Button" data-cds-variant="secondary" data-size="lg" style="padding:14px 28px">Open Claude</button>' +
+      '<button type="button" data-cds="Button" data-cds-variant="ghost" style="padding:10px 20px">Adjust quiet hours</button></div></div>');
+    const d = document.getElementById('fx-quiet');
+    const [b1, b2] = d.querySelectorAll('button');
+    b1.onclick = () => { log.push({ type: 'quiet-open' }); fx.quiet(false); };
+    b2.onclick = () => { log.push({ type: 'quiet-adjust' }); };
+    document.addEventListener('focusin', trap, true);
+    d.focus();
+  };
+  const trap = (e) => { const d = document.getElementById('fx-quiet'); if (d && !d.contains(e.target)) { log.push({ type: 'quiet-trap' }); d.focus(); } };
   fx.popupOpen = () => !!document.getElementById('fx-popup');
   fx.rewindDisabled = (on) => { rewindOff = !!on; document.querySelectorAll('[data-rewind], [aria-label="Edit"]').forEach((b) => { if (on) b.setAttribute('disabled', ''); else b.removeAttribute('disabled'); }); };
   fx.waiting = (ids) => { SESSIONS.forEach((s) => { if (ids.includes(s.id)) s.st = 'waiting'; else if (s.st === 'waiting') s.st = ''; }); reopen(); if (!curId()) render(); };

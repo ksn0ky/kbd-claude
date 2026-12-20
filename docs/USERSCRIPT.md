@@ -97,8 +97,8 @@ done by our keys, focus the composer — unless a card is pending (then ASK) or 
 | `e` | new session: click `newSessionLink()` (fallback `location.assign('/code#no_universal_links')`), wait ≤ 5 s for the home composer, focus it (INS) |
 | `p` | pin / unpin the current session in claude.ai's own pins (§6; toast "ピン留め" / "ピン解除"; outside a session → toast; "処理中" while a previous `p` is running) |
 | `q` | unpin current (if pinned) officially and open the pin that followed it (wrapping), or `/code` when no pins remain. The next pin is decided first; we move only if the unpin worked. |
-| `h` `H` `C-S-Tab` `C-w W` / `l` `L` `C-Tab` `C-w C-w` `C-w w` | previous / next official pin (display order, wrapping; a nested child counts from its pinned head). Not on a pin → `l` = first pin, `h` = last pin. No pins → toast. |
-| `C-w p` | last visited session (the session path before the current one) |
+| `h` `H` `C-S-Tab` `C-w W` / `l` `L` `C-Tab` | previous / next official pin (display order, wrapping; a nested child counts from its pinned head). Not on a pin → `l` = first pin, `h` = last pin. No pins → toast. |
+| `C-w p` | last visited session (the session path before the current one); also in ASK and POP |
 | `s` | our sessions list sheet (LST): official pins first, then the others by latest activity (§4, §6) |
 | `r` | needs-input: waiting sessions (sidebar `waiting` + `waitingFromHome()`, de-duplicated, current session excluded). 0 → toast "入力待ちなし"; 1 → open it directly; more → list sheet of only those. |
 | `m` | Remaining usage sheet (`showUsageSheet`): every item `name: N%` with its reset time, plus the "公式の表示" button. (`u` is Rewind, so the usage key is `m`.) |
@@ -110,7 +110,16 @@ done by our keys, focus the composer — unless a card is pending (then ASK) or 
 
 Prefix keys (`C-w`, `z`, `y`, count digits) time out after 1 s. In INS only: `Esc`/`C-[`/`Cmd+.`,
 `C-Tab`/`C-S-Tab`, and `C-w …` **only when the composer is empty**; everything else goes to the page.
-In POP only: Esc handling and the always-keys.
+In POP: Esc handling, the always-keys, the window keys (below) and, **only on an official dialog with buttons** (`isButtonDialog()`: `role=dialog` / `alertdialog` or `FULLSCREEN_DIALOG`, not a menu, listbox or the sidebar), the button cursor:
+
+| Key (POP, button dialog) | Action |
+|---|---|
+| `j` `ArrowDown` `Tab` `C-j` / `k` `ArrowUp` `S-Tab` `C-k` | next / previous button (wrapping at both ends). Items = `dialogButtons()`: visible, enabled `button`, `a[href]`, `[role=button]`. The cursor is a real `focus()` plus the `data-kbd-sel` outline. |
+| `Enter` `Space` | click the button under the cursor. Not focused yet: on a `FULLSCREEN_DIALOG` that is the primary button (the first whose text matches /open/i, e.g. "Open Claude", else the first). `syncDialog()` (observer) also focuses and outlines it when the dialog appears. |
+
+It is the shared choice core (`choice.ts`, new `wrap` flag) driven by `dialog.ts` (`dialogChoice()`), like the ASK card. In a menu or listbox these keys are not looked up at all (they go to the page; `C-hjkl` stay synthetic arrows). `Esc` on a `FULLSCREEN_DIALOG` cannot close it: toast 「全画面の案内です。Enter で「<primary label>」」, never passed to the page.
+The window keys (`C-w h/l/o/v/p`, incl. `C-w ArrowLeft/ArrowRight/C-h/C-l`) work in NOR, ASK and POP (and INS with an empty composer), so a stuck pane can always be left. `C-w C-w` / `C-w w` (other pane in a split, next pin otherwise) work there too; `C-w W` stays NOR.
+`focusComposer()` (and so `settleMode`) never moves focus while a page popup other than the sidebar is open (a modal's focus trap would fight it).
 
 **Ctrl+h / j / k / l = ← ↓ ↑ → everywhere** (one alias in `lookup()`, no extra table rows; help has one row): in NOR, ASK, LST and TXT they are exactly the plain `h` `j` `k` `l` of that mode (not inside a prefix sequence; Ctrl+Shift+letter is not ours). While a page popup is open (POP, also the composer's `/` menu) they dispatch a synthetic ArrowLeft/Down/Up/Right keydown + keyup to the focused element (or the popup); ours, so ignored by our listener. In an editable (composer, the card's "Something else" textarea, other inputs) they move the caret like the arrows (`caret.ts`: `Selection.modify` for contenteditable; `setSelectionRange` for text controls, up/down by logical lines keeping the column; a selection collapses) and the page never sees the key (Ctrl+H / Ctrl+K would delete). IME composition is ignored as for every key. `C-w …`, `C-u` `C-d` `C-f` `C-b`, `C-Tab`, `C-[` are unchanged.
 
@@ -149,11 +158,23 @@ item), `G` (list: last item; card: last item), Esc → `onEsc`.
   `sessionLinks()` in sidebar order (`★` = official pin; nested children have none). Pick → close sheet, open
   the session. Extra list key: `p` (un)pins the selected item officially (re-render, keep cursor).
   Esc/`q` close. Initial cursor: current session if listed, else first.
+- **Filter (`/` in LST, `lists.ts`).** `/` shows a one-line field (`/` + text) at the top of the sheet and
+  focuses it. It is our own `<input data-kbd-filter>` (`isOurs`, so `isEditable` / `composer()` never see it and
+  the mode stays LST; font-size 16px, so iOS does not zoom). Every `input` event (also during IME composition)
+  re-filters: case-insensitive substring of the title, titles that start with the text first, otherwise the
+  list's own order (`filterItems`); the cursor goes to the first match. Digits, `j k g G p` then work on the
+  filtered rows (`all` = full list, `items` = shown rows; live refresh and `p` re-apply the filter and keep the
+  cursor on the same session). No match: one line 「一致なし」, Enter does nothing.
+  While the field has focus (`main.ts` `filterKey`, before the key table): `ArrowDown/Up`, `C-j/C-k`, `C-n/C-p`
+  move the cursor (choice core), `Enter` opens the row, `C-h/C-l` move the caret, Backspace on an empty field
+  leaves it; every other key is typed (never j/k/p/q, D/K/U) and is hidden from the page.
+  Esc order (`onEsc` of the list config): field focused → leave the field, filter kept (an empty one is hidden);
+  else filter active → clear it (cursor stays on the same session); else close. Ctrl+[ / Cmd+. are the same.
 
 ## 5. Esc / Ctrl+[ / Cmd+. (single `handleEsc`)
 
 In order, first match wins:
-1. Our sheet (help, dump, list; mode TXT / LST) open → close it.
+1. Our sheet (help, dump, list; mode TXT / LST) open → close it. A list with a filter: leave the filter field → clear the filter → close (§4).
 2. Focus in an editable:
    a. a page popup is open (e.g. the composer's `/` command menu) → real Escape: let it through;
       Ctrl+[/Cmd+.: dispatch a synthetic `Escape` keydown+keyup on the focused element.
@@ -196,6 +217,7 @@ Generated from keymap.ts (`helpItems()` structure; `helpText()` is its plain-tex
 
 ## 8. Tests (all must pass; report absolute counts and %)
 
+- `test/quiet.mjs`: the official full-screen "quiet hours" dialog (`__fx.quiet()`: a Base UI style modal in a body-level portal with a focus trap; clicks are logged as `quiet-open` / `quiet-adjust`). Single view (touch emulation) and split view (trusted mouse press: headless Chromium closes the page on a touch inside the shell's iframes); `BUILD=<file>` runs it against another build.
 - New fixture `test/fixture-code.html`: a faithful mini clone of the real session page and open sidebar
   (same attributes / nesting for everything dom.ts uses, including the decoys: hidden
   `main[data-page]` with `div#box[role=textbox]`, the `aria-hidden` invisible duplicate Send, the shut
@@ -220,6 +242,7 @@ Generated from keymap.ts (`helpItems()` structure; `helpText()` is its plain-tex
     first → NOR + scrolled up; j at bottom → ASK; G → ASK; digit pick logs option N and the card goes;
     Esc from ASK never logs `stop`.
   - The same edge-stop / digit / g / G rows run against the `s` list sheet (shared core).
+  - `test/filter.mjs`: the `/` filter (fixture titles are replaced with neutral ones incl. a Japanese one): open, live narrowing, case, prefix first, Enter / ArrowDown / C-n / C-j, Esc order (also Ctrl+[ and Cmd+.), j/k/g/G/digits/p on filtered rows, 「一致なし」, `r` list, IME (`insertText`, composition), Backspace-leave; `BUILD=<file>` runs it against another build.
   - Scroll keys move `[data-transcript-list="shared"]`, never the window or the sidebar list.
   - Popup blocks table keys (j does not scroll) but D/K still work; a `[data-closed]` menu and the shut
     sidebar do not count as popups.
@@ -267,8 +290,8 @@ pane → shell `hello`, `path`, `active` (pointerdown / touchstart / trusted key
 shell → pane `focus` (`settle`: run `settleMode`) and `blurred`, both carrying the shell state (active, hello per pane, noHello) for the dump.
 Switching pane: the shell calls `iframe.contentWindow.focus()`, then sends `focus` with `settle`.
 
-Keys (NOR and INS with an empty composer, in keymap.ts): `C-w h` / `C-w ArrowLeft` / `C-w C-h` left pane; `C-w l` / `C-w ArrowRight` / `C-w C-l` right pane;
-`C-w o` back to one screen and stay single in this tab; `C-w v` split now (landscape). Outside a split the pane keys only toast. `C-w w` / `C-w C-w` stay "next pin".
+Keys (NOR, ASK, POP, and INS with an empty composer, in keymap.ts): `C-w h` / `C-w ArrowLeft` / `C-w C-h` left pane; `C-w l` / `C-w ArrowRight` / `C-w C-l` right pane;
+`C-w o` back to one screen and stay single in this tab; `C-w v` split now (landscape). Outside a split the pane keys only toast. `C-w C-w` / `C-w w` switch to the other pane (Vim's window cycle); outside a split they are "next pin", as before.
 After a pending prefix the next key goes to the sequence lookup, never to the Ctrl+h/j/k/l arrow alias.
 `s` / `h` / `l` / `e` inside a pane work within that pane; the new path is sent to the shell.
 

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         kbd-claude
 // @namespace    https://github.com/ksn0ky/kbd-claude
-// @version      0.1.2612201259
+// @version      0.1.2612201415
 // @description  Vim-style keyboard control and touch fixes for claude.ai/code on iOS Safari (Userscripts app).
 // @description:ja  claude.ai/code を外付けキーボードだけで操作する（Vim 風キー）。タッチ操作の補正付き。
 // @author       ksn0ky
@@ -33,11 +33,11 @@
     const unknown = items.filter((it) => typeof act[it.path] !== "number");
     return [...known.map((x) => x.it), ...unknown];
   }
-  function statusStamps(seen2, links) {
+  function statusStamps(seen3, links) {
     const out = [];
     for (const l of links) {
-      const prev = seen2.get(l.path);
-      seen2.set(l.path, l.status);
+      const prev = seen3.get(l.path);
+      seen3.set(l.path, l.status);
       if (prev === void 0 ? l.status === "running" || l.status === "waiting" || l.status === "unread" : l.status !== "" && l.status !== prev) out.push(l.path);
     }
     return out;
@@ -141,6 +141,7 @@
   function focusComposer() {
     const el = composer();
     if (!el) return false;
+    if (popupBesidesSidebar()) return false;
     el.focus({ preventScroll: true });
     if (el instanceof HTMLTextAreaElement || el instanceof HTMLInputElement) {
       const n = el.value.length;
@@ -380,6 +381,21 @@
   }
   var isSidebar = (el) => !!el && el === sidebar();
   var FULLSCREEN_DIALOG = '[data-cds="Dialog"][data-cds-tall-window]';
+  var BUTTONS = 'button, a[href], [role="button"]';
+  function isButtonDialog(pop) {
+    if (!pop || isSidebar(pop)) return false;
+    const role2 = pop.getAttribute("role");
+    if (role2 === "menu" || role2 === "listbox") return false;
+    return pop.matches(FULLSCREEN_DIALOG) || role2 === "dialog" || role2 === "alertdialog";
+  }
+  function dialogButtons(pop) {
+    return Array.from(pop.querySelectorAll(BUTTONS)).filter((el) => !isOurs(el) && !isDisabled(el) && rendered(el));
+  }
+  function primaryIndex(items) {
+    const k = items.findIndex((el) => /open/i.test(el.textContent || ""));
+    return k >= 0 ? k : 0;
+  }
+  var buttonLabel = (el) => (el.textContent || el.getAttribute("aria-label") || "").trim().replace(/\s+/g, " ").slice(0, 40);
   function fullscreenNote() {
     for (const d of document.querySelectorAll(FULLSCREEN_DIALOG)) {
       if (isOurs(d) || d.closest('[data-closed], [data-ending-style], [aria-hidden="true"]')) continue;
@@ -1209,10 +1225,10 @@
     if (token !== navToken || location.pathname !== wantPath) return;
     settleMode();
     const was = document.activeElement;
-    const t0 = Date.now();
+    const t02 = Date.now();
     setTimeout(() => {
       const a = document.activeElement;
-      if (token === navToken && location.pathname === wantPath && lastUserKey < t0 && was && was !== document.body && !was.isConnected && (!a || a === document.body)) settleMode();
+      if (token === navToken && location.pathname === wantPath && lastUserKey < t02 && was && was !== document.body && !was.isConnected && (!a || a === document.body)) settleMode();
     }, 500);
   }
   function openSession(path2) {
@@ -2064,6 +2080,7 @@
         break;
       case "pane":
         if (d.dir === "left" || d.dir === "right") activate(d.dir === "left" ? "a" : "b");
+        else if (d.dir === "other") activate(sh.active === "a" ? "b" : "a");
         break;
       case "only":
         leave2(true);
@@ -2180,12 +2197,13 @@
     pane.lastPath = location.pathname;
     toShell("hello", { path: location.pathname });
   }
-  function splitPane(dir) {
+  function splitPane(dir, quiet = false) {
     if (role !== "pane") {
-      toast("2 \u753B\u9762\u3067\u306F\u3042\u308A\u307E\u305B\u3093");
-      return;
+      if (!quiet) toast("2 \u753B\u9762\u3067\u306F\u3042\u308A\u307E\u305B\u3093");
+      return false;
     }
     toShell("pane", { dir });
+    return true;
   }
   function splitOnly() {
     if (role === "pane") {
@@ -2213,6 +2231,103 @@
       return `split: role=pane-${myId()} active=${pane.active} shell replied=${!!s}${s ? ` (active=${s.active} hello a=${s.hello.a} b=${s.hello.b} noHello=[${s.noHello}]; shell: ${s.info || "-"})` : ""} ${focus}`;
     }
     return `split: role=${role} landscape=${isLandscape()} stay-single=${stayFlag()} ${focus}`;
+  }
+
+  // src/dialog.ts
+  function buttonDialog() {
+    const pop = pagePopup();
+    return pop && isButtonDialog(pop) && dialogButtons(pop).length ? pop : null;
+  }
+  var mark = (el) => {
+    for (const m of document.querySelectorAll("[data-kbd-sel]")) if (m !== el) m.removeAttribute("data-kbd-sel");
+    el?.setAttribute("data-kbd-sel", "");
+  };
+  function dialogChoice() {
+    const pop = buttonDialog();
+    if (!pop) return null;
+    const items = () => dialogButtons(pop);
+    return {
+      wrap: true,
+      size: () => items().length,
+      cursor: () => {
+        const its = items();
+        const a = document.activeElement;
+        const k = a ? its.findIndex((x) => x === a || x.contains(a)) : -1;
+        return k >= 0 ? k : pop.matches(FULLSCREEN_DIALOG) ? primaryIndex(its) : 0;
+      },
+      setCursor: (i) => {
+        const el = items()[i];
+        if (!el) return;
+        mark(el);
+        el.focus({ preventScroll: false });
+      },
+      onPick: (i) => {
+        items()[i]?.click();
+      },
+      onEsc: () => {
+      }
+    };
+  }
+  var seen2 = null;
+  function syncDialog() {
+    const pop = buttonDialog();
+    if (!pop || !pop.matches(FULLSCREEN_DIALOG)) {
+      seen2 = null;
+      return;
+    }
+    if (seen2 === pop) return;
+    seen2 = pop;
+    const its = dialogButtons(pop);
+    const a = document.activeElement;
+    if (a && its.some((x) => x === a || x.contains(a))) return;
+    const el = its[primaryIndex(its)];
+    if (el) {
+      mark(el);
+      el.focus();
+    }
+  }
+  function fullscreenEsc(pop) {
+    if (!pop.matches(FULLSCREEN_DIALOG)) return false;
+    const its = dialogButtons(pop);
+    const p = its[primaryIndex(its)];
+    toast(p ? `\u5168\u753B\u9762\u306E\u6848\u5185\u3067\u3059\u3002Enter \u3067\u300C${buttonLabel(p)}\u300D` : "\u5168\u753B\u9762\u306E\u6848\u5185\u3067\u3059");
+    return true;
+  }
+  var log = [];
+  var t0 = 0;
+  function note(s) {
+    if (!t0) t0 = performance.now();
+    log.push(`+${Math.round(performance.now() - t0)}ms ${s}`);
+    if (log.length > 24) log.splice(0, log.length - 24);
+  }
+  function onEv(e) {
+    const tgt = e.target instanceof Element ? e.target : null;
+    const dlg = tgt?.closest(FULLSCREEN_DIALOG);
+    if (!dlg) return;
+    const btn = tgt.closest('button, a[href], [role="button"]');
+    const label = btn ? buttonLabel(btn) : tgt.tagName.toLowerCase();
+    let hit = "";
+    const t = e.changedTouches?.[0] || (e instanceof MouseEvent ? e : null);
+    if (t && e.type !== "click") {
+      const top = document.elementFromPoint(t.clientX, t.clientY);
+      hit = top === tgt || top && tgt.contains(top) || top && top.contains(tgt) ? " hit=self" : ` hit=${top ? top.tagName.toLowerCase() + (top.getAttribute("data-kbd") !== null ? "[data-kbd]" : "") : "none"}`;
+    }
+    const trusted = e.isTrusted ? "" : " synthetic";
+    setTimeout(() => note(`${e.type} \xAB${label}\xBB${trusted}${hit}${e.defaultPrevented ? " PREVENTED" : ""}`), 0);
+    if (e.type === "click" && btn) {
+      setTimeout(() => {
+        const still = !!document.querySelector(FULLSCREEN_DIALOG) && dlg.isConnected;
+        note(`2s after click \xAB${label}\xBB: dialog ${still ? "STILL OPEN" : "closed"} path=${location.pathname.replace(/session_\w+/, "session_\u2026")}`);
+      }, 2e3);
+    }
+  }
+  function startDialogLog() {
+    for (const type of ["touchstart", "touchend", "touchcancel", "pointerdown", "pointerup", "pointercancel", "mousedown", "click"]) {
+      addEventListener(type, onEv, { capture: true, passive: true });
+    }
+  }
+  function dialogLine() {
+    return `dialog taps: ${log.length ? log.join(" | ") : "none"}`;
   }
 
   // src/dump.ts
@@ -2306,6 +2421,7 @@
     L2.push(touchLine());
     L2.push(splitLine());
     L2.push(usageLine());
+    L2.push(dialogLine());
     const pop = pagePopup();
     L2.push(`page popup (keys go to the page while set): ${pop ? cut(sig(pop), 160) : "none"}`);
     const miss = selfCheck();
@@ -2328,14 +2444,14 @@
       L2.push(`- ${cut(sig(el), 160)} ${rect(el)}${visible(el) ? "" : " (not visible)"}`);
     }
     L2.push("", "## buttons & clickables (visible, deduped)");
-    const seen2 = /* @__PURE__ */ new Set();
+    const seen3 = /* @__PURE__ */ new Set();
     for (const el of document.querySelectorAll(`${LABELLED},a[href],[onclick],[tabindex="0"]`)) {
       if (isOurs(el) || !visible(el)) continue;
       const line = cut(sig(el), 150) + textNote(el);
-      if (seen2.has(line)) continue;
-      seen2.add(line);
+      if (seen3.has(line)) continue;
+      seen3.add(line);
       L2.push(`- ${line}`);
-      if (seen2.size >= 250) {
+      if (seen3.size >= 250) {
         L2.push("\u2026 (more)");
         break;
       }
@@ -2356,6 +2472,7 @@
   // src/keymap.ts
   var NOR = ["NOR"];
   var CHOICE = ["ASK", "LST"];
+  var WIN = ["NOR", "ASK", "POP"];
   var TABLE = [
     { act: "down", modes: NOR, keys: ["j", "ArrowDown"], desc: "1 \u884C\u4E0B\u3078\uFF08\u6570\u5B57\u3067 N \u884C\u3002\u672B\u5C3E\u3067\u8CEA\u554F\u304C\u3042\u308C\u3070\u56DE\u7B54\u3078\uFF09" },
     { act: "up", modes: NOR, keys: ["k", "ArrowUp"], desc: "1 \u884C\u4E0A\u3078\uFF08\u6570\u5B57\u3067 N \u884C\uFF09" },
@@ -2373,12 +2490,13 @@
     { act: "pinToggle", modes: NOR, keys: ["p"], desc: "\u4ECA\u306E\u30BB\u30C3\u30B7\u30E7\u30F3\u3092\u516C\u5F0F\u306E\u30D4\u30F3\u7559\u3081\uFF0F\u89E3\u9664" },
     { act: "pinUnpinNext", modes: NOR, keys: ["q"], desc: "\u516C\u5F0F\u306E\u30D4\u30F3\u3092\u5916\u3057\u3066\u6B21\u306E\u30D4\u30F3\u3078\uFF08\u7121\u3051\u308C\u3070\u65B0\u898F\uFF09" },
     { act: "pinPrev", modes: NOR, keys: ["h", "H", "C-S-Tab", "C-w W"], ins: ["C-S-Tab"], insEmpty: ["C-w W"], desc: "\u524D\u306E\u516C\u5F0F\u306E\u30D4\u30F3\u3078" },
-    { act: "pinNext", modes: NOR, keys: ["l", "L", "C-Tab", "C-w C-w", "C-w w"], ins: ["C-Tab"], insEmpty: ["C-w C-w", "C-w w"], desc: "\u6B21\u306E\u516C\u5F0F\u306E\u30D4\u30F3\u3078" },
-    { act: "lastVisited", modes: NOR, keys: ["C-w p"], insEmpty: ["C-w p"], desc: "\u76F4\u524D\u306B\u898B\u3066\u3044\u305F\u30BB\u30C3\u30B7\u30E7\u30F3\u3078" },
-    { act: "paneLeft", modes: NOR, keys: ["C-w h", "C-w ArrowLeft", "C-w C-h"], insEmpty: ["C-w h", "C-w ArrowLeft", "C-w C-h"], desc: "2 \u753B\u9762: \u5DE6\u306E\u753B\u9762\u3078\uFF08\u6A2A\u5411\u304D\uFF09" },
-    { act: "paneRight", modes: NOR, keys: ["C-w l", "C-w ArrowRight", "C-w C-l"], insEmpty: ["C-w l", "C-w ArrowRight", "C-w C-l"], desc: "2 \u753B\u9762: \u53F3\u306E\u753B\u9762\u3078\uFF08\u6A2A\u5411\u304D\uFF09" },
-    { act: "splitOnly", modes: NOR, keys: ["C-w o"], insEmpty: ["C-w o"], desc: "1 \u753B\u9762\u306B\u623B\u3059\uFF08\u3053\u306E\u30BF\u30D6\u3067\u306F\u81EA\u52D5\u3067 2 \u753B\u9762\u306B\u3057\u306A\u3044\uFF09" },
-    { act: "splitNow", modes: NOR, keys: ["C-w v"], insEmpty: ["C-w v"], desc: "\u4ECA\u3059\u3050 2 \u753B\u9762\u306B\u3059\u308B\uFF08\u6A2A\u5411\u304D\u306E\u3068\u304D\u3002\u4E0B\u66F8\u304D\u304C\u3042\u3063\u3066\u3082\uFF09" },
+    { act: "pinNext", modes: NOR, keys: ["l", "L", "C-Tab"], ins: ["C-Tab"], desc: "\u6B21\u306E\u516C\u5F0F\u306E\u30D4\u30F3\u3078" },
+    { act: "paneOther", modes: WIN, keys: ["C-w C-w", "C-w w"], insEmpty: ["C-w C-w", "C-w w"], desc: "2 \u753B\u9762: \u3082\u3046\u7247\u65B9\u306E\u753B\u9762\u3078\uFF081 \u753B\u9762\u3067\u306F\u6B21\u306E\u516C\u5F0F\u306E\u30D4\u30F3\u3078\uFF09" },
+    { act: "lastVisited", modes: WIN, keys: ["C-w p"], insEmpty: ["C-w p"], desc: "\u76F4\u524D\u306B\u898B\u3066\u3044\u305F\u30BB\u30C3\u30B7\u30E7\u30F3\u3078" },
+    { act: "paneLeft", modes: WIN, keys: ["C-w h", "C-w ArrowLeft", "C-w C-h"], insEmpty: ["C-w h", "C-w ArrowLeft", "C-w C-h"], desc: "2 \u753B\u9762: \u5DE6\u306E\u753B\u9762\u3078\uFF08\u6A2A\u5411\u304D\uFF09" },
+    { act: "paneRight", modes: WIN, keys: ["C-w l", "C-w ArrowRight", "C-w C-l"], insEmpty: ["C-w l", "C-w ArrowRight", "C-w C-l"], desc: "2 \u753B\u9762: \u53F3\u306E\u753B\u9762\u3078\uFF08\u6A2A\u5411\u304D\uFF09" },
+    { act: "splitOnly", modes: WIN, keys: ["C-w o"], insEmpty: ["C-w o"], desc: "1 \u753B\u9762\u306B\u623B\u3059\uFF08\u3053\u306E\u30BF\u30D6\u3067\u306F\u81EA\u52D5\u3067 2 \u753B\u9762\u306B\u3057\u306A\u3044\uFF09" },
+    { act: "splitNow", modes: WIN, keys: ["C-w v"], insEmpty: ["C-w v"], desc: "\u4ECA\u3059\u3050 2 \u753B\u9762\u306B\u3059\u308B\uFF08\u6A2A\u5411\u304D\u306E\u3068\u304D\u3002\u4E0B\u66F8\u304D\u304C\u3042\u3063\u3066\u3082\uFF09" },
     { act: "listSessions", modes: NOR, keys: ["s"], desc: "\u30BB\u30C3\u30B7\u30E7\u30F3\u4E00\u89A7\uFF08\u516C\u5F0F\u306E\u30D4\u30F3\u512A\u5148\uFF09" },
     { act: "listWaiting", modes: NOR, keys: ["r"], desc: "\u5165\u529B\u5F85\u3061\u306E\u30BB\u30C3\u30B7\u30E7\u30F3\u3078" },
     { act: "rewind", modes: NOR, keys: ["u"], desc: "\u753B\u9762\u4E2D\u592E\u306E\u30E6\u30FC\u30B6\u30FC\u767A\u8A00\u307E\u3067\u5DFB\u304D\u623B\u3057" },
@@ -2391,8 +2509,12 @@
     { act: "c.pick", modes: CHOICE, keys: ["Enter", "Space"], desc: "\u4ECA\u306E\u9078\u629E\u80A2\u3092\u9078\u3076" },
     { act: "c.first", modes: CHOICE, keys: ["g"], desc: "\u5148\u982D\u3078\uFF08\u8CEA\u554F\u3067\u306F\u96E2\u308C\u3066\u5148\u982D\u307E\u3067\u30B9\u30AF\u30ED\u30FC\u30EB\uFF09" },
     { act: "c.last", modes: CHOICE, keys: ["G"], desc: "\u6700\u5F8C\u306E\u9078\u629E\u80A2\u3078" },
+    { act: "c.next", modes: ["POP"], keys: ["j", "ArrowDown", "Tab", "C-j"], desc: "\u516C\u5F0F\u306E\u30C0\u30A4\u30A2\u30ED\u30B0\uFF08\u30E1\u30CB\u30E5\u30FC\u4EE5\u5916\uFF09: \u6B21\u306E\u30DC\u30BF\u30F3\uFF08\u672B\u5C3E\u304B\u3089\u5148\u982D\u3078\u56DE\u308B\uFF09" },
+    { act: "c.prev", modes: ["POP"], keys: ["k", "ArrowUp", "S-Tab", "C-k"], desc: "\u516C\u5F0F\u306E\u30C0\u30A4\u30A2\u30ED\u30B0: \u524D\u306E\u30DC\u30BF\u30F3\uFF08\u5148\u982D\u304B\u3089\u672B\u5C3E\u3078\u56DE\u308B\uFF09" },
+    { act: "c.pick", modes: ["POP"], keys: ["Enter", "Space"], desc: "\u516C\u5F0F\u306E\u30C0\u30A4\u30A2\u30ED\u30B0: \u4ECA\u306E\u30DC\u30BF\u30F3\u3092\u62BC\u3059\uFF08\u5168\u753B\u9762\u306E\u6848\u5185\u306F\u300COpen\u300D\u7CFB\u306E\u30DC\u30BF\u30F3\u304B\u3089\u59CB\u307E\u308B\uFF09" },
     { act: "l.pin", modes: ["LST"], keys: ["p"], desc: "\u9078\u629E\u4E2D\u306E\u30BB\u30C3\u30B7\u30E7\u30F3\u3092\u516C\u5F0F\u306E\u30D4\u30F3\u7559\u3081\uFF0F\u89E3\u9664" },
     { act: "l.close", modes: ["LST"], keys: ["q"], desc: "\u4E00\u89A7\u3092\u9589\u3058\u308B" },
+    { act: "l.filter", modes: ["LST"], keys: ["/"], desc: "\u7D5E\u308A\u8FBC\u307F\uFF08\u30BF\u30A4\u30C8\u30EB\u306E\u90E8\u5206\u4E00\u81F4\u3002\u524D\u65B9\u4E00\u81F4\u304C\u5148\u982D\u3002\u6570\u5B57\u30FBj/k\u30FBp \u306F\u7D5E\u308A\u8FBC\u307F\u5F8C\u306E\u884C\u306B\u52B9\u304F\uFF09" },
     { act: "t.down", modes: ["TXT"], keys: ["j", "ArrowDown"], desc: "3 \u884C\u4E0B\u3078" },
     { act: "t.up", modes: ["TXT"], keys: ["k", "ArrowUp"], desc: "3 \u884C\u4E0A\u3078" },
     { act: "t.halfDown", modes: ["TXT"], keys: ["C-d"], desc: "\u534A\u753B\u9762\u4E0B\u3078" },
@@ -2412,9 +2534,12 @@
     { modes: ["INS"], keys: "Esc / C-[ / Cmd+.", desc: "\u5165\u529B\u6B04\u304B\u3089\u51FA\u308B\uFF08\u4E0B\u66F8\u304D\u306F\u6B8B\u308B\u3002\u8CEA\u554F\u304C\u3042\u308C\u3070\u56DE\u7B54\u3078\uFF09" },
     { modes: ["NOR"], keys: "Esc / C-[ / Cmd+.", desc: "\u5B9F\u884C\u4E2D\u306A\u3089 2 \u56DE\u62BC\u3057\u3066\u505C\u6B62\uFF081 \u56DE\u76EE\u306F\u78BA\u8A8D\u306E\u307F\uFF09" },
     { modes: ["ASK"], keys: "Esc / C-[ / Cmd+.", desc: "\u8CEA\u554F\u304B\u3089\u96E2\u308C\u308B\uFF08\u5B9F\u884C\u306F\u6B62\u3081\u306A\u3044\uFF09" },
-    { modes: ["LST"], keys: "Esc / C-[ / Cmd+.", desc: "\u4E00\u89A7\u3092\u9589\u3058\u308B" },
+    { modes: ["LST"], keys: "Esc / C-[ / Cmd+.", desc: "\u7D5E\u308A\u8FBC\u307F\u6B04\u306B\u3044\u308C\u3070\u6B04\u3092\u51FA\u308B\uFF08\u7D5E\u308A\u8FBC\u307F\u306F\u6B8B\u308B\uFF09\u2192 \u7D5E\u308A\u8FBC\u307F\u3092\u89E3\u9664 \u2192 \u4E00\u89A7\u3092\u9589\u3058\u308B" },
+    { modes: ["LST"], keys: "\u7D5E\u308A\u8FBC\u307F\u6B04: \u2193 \u2191 / C-n C-p / C-j C-k", desc: "\u7D5E\u308A\u8FBC\u307F\u6B04\u306B\u30D5\u30A9\u30FC\u30AB\u30B9\u4E2D: \u7D5E\u308A\u8FBC\u3093\u3060\u884C\u306E\u30AB\u30FC\u30BD\u30EB\u79FB\u52D5\uFF08j/k \u306A\u3069\u306E\u6587\u5B57\u306F\u6B04\u306B\u5165\u308B\uFF09" },
+    { modes: ["LST"], keys: "\u7D5E\u308A\u8FBC\u307F\u6B04: Enter", desc: "\u30AB\u30FC\u30BD\u30EB\u306E\u884C\u3092\u958B\u304F\uFF08\u65E2\u5B9A\u306F\u6700\u521D\u306E\u4E00\u81F4\u3002\u4E00\u81F4\u306A\u3057\u306A\u3089\u4F55\u3082\u3057\u306A\u3044\uFF09" },
+    { modes: ["LST"], keys: "\u7D5E\u308A\u8FBC\u307F\u6B04: Backspace", desc: "\u6B04\u304C\u7A7A\u306E\u3068\u304D\u3001\u6B04\u3092\u51FA\u308B" },
     { modes: ["TXT"], keys: "Esc / C-[ / Cmd+.", desc: "\u9589\u3058\u308B" },
-    { modes: ["POP"], keys: "Esc / C-[ / Cmd+.", desc: "\u516C\u5F0F\u306E\u30E1\u30CB\u30E5\u30FC\u3084\u30C0\u30A4\u30A2\u30ED\u30B0\u3092\u9589\u3058\u308B\uFF08\u30B5\u30A4\u30C9\u30D0\u30FC\u306F\u9589\u3058\u308B\u30DC\u30BF\u30F3\uFF09" }
+    { modes: ["POP"], keys: "Esc / C-[ / Cmd+.", desc: "\u516C\u5F0F\u306E\u30E1\u30CB\u30E5\u30FC\u3084\u30C0\u30A4\u30A2\u30ED\u30B0\u3092\u9589\u3058\u308B\uFF08\u30B5\u30A4\u30C9\u30D0\u30FC\u306F\u9589\u3058\u308B\u30DC\u30BF\u30F3\u3002\u5168\u753B\u9762\u306E\u6848\u5185\u306F\u9589\u3058\u3089\u308C\u305A\u3001\u30D2\u30F3\u30C8\u3092\u51FA\u3059\uFF09" }
   ];
   var parts = (spec) => spec.split(" ");
   function keysFor(b, mode2, insEmpty) {
@@ -2463,7 +2588,7 @@
     for (const m of ["NOR", "INS", "ASK", "LST", "TXT", "POP"]) {
       L2.push({ t: "head", text: MODE_TITLE[m] });
       for (const b of TABLE) {
-        if (m === "POP" || b.always) continue;
+        if (b.always) continue;
         const keys = m === "INS" ? [...b.ins || [], ...b.insEmpty || []] : b.modes.includes(m) ? b.keys : [];
         if (keys.length) row(keys.join(" / ") + (m === "INS" && b.insEmpty && !b.ins ? " *" : ""), b.desc);
       }
@@ -2500,10 +2625,23 @@
     for (const l of waitingFromHome()) if (l.path !== here && !out.has(l.path)) out.set(l.path, toItem(l));
     return Array.from(out.values());
   }
+  function filterItems(all, q) {
+    const t = q.trim().toLowerCase();
+    if (!t) return all;
+    const hit = all.filter((i) => i.title.toLowerCase().includes(t));
+    return hit.filter((i) => i.title.toLowerCase().startsWith(t)).concat(hit.filter((i) => !i.title.toLowerCase().startsWith(t)));
+  }
+  function refilter(keep) {
+    if (!L) return;
+    L.items = filterItems(L.all, L.q);
+    const k = keep ? L.items.findIndex((x) => x.path === keep) : -1;
+    L.cur = k >= 0 ? k : 0;
+  }
   function paint() {
     if (!L) return;
     const { items, cur, box } = L;
     box.textContent = "";
+    if (!items.length) box.appendChild(mk("div", "padding:16px;text-align:center;color:#999;font:14px -apple-system,system-ui,sans-serif", "\u4E00\u81F4\u306A\u3057"));
     items.forEach((it, i) => {
       const row = mk("div", `display:flex;gap:8px;align-items:center;padding:12px 10px;border-bottom:1px solid #2a2a2c;font:15px -apple-system,system-ui,sans-serif;${i === cur ? "background:#2d4a86;color:#fff" : "color:#ddd"}`);
       row.setAttribute("data-kbd-row", String(i));
@@ -2540,8 +2678,36 @@
       closeSheet();
       openSession(it.path);
     },
-    onEsc: () => closeSheet()
+    onEsc: () => {
+      if (!L) return;
+      if (filterFocused()) leaveFilter();
+      else if (L.q) clearFilter();
+      else closeSheet();
+    }
   };
+  var filterFocused = () => !!L && document.activeElement === L.input;
+  var filterEmpty = () => !L || !L.input.value;
+  var filterInput = () => L ? L.input : null;
+  function openFilter() {
+    if (!L) return;
+    L.bar.style.display = "flex";
+    L.input.focus();
+    L.input.setSelectionRange(L.input.value.length, L.input.value.length);
+  }
+  function leaveFilter() {
+    if (!L) return;
+    L.input.blur();
+    if (!L.q) L.bar.style.display = "none";
+  }
+  function clearFilter() {
+    if (!L) return;
+    const path2 = L.items[L.cur]?.path;
+    L.q = "";
+    L.input.value = "";
+    L.bar.style.display = "none";
+    refilter(path2);
+    paint();
+  }
   var listChoice = () => L ? cfg : null;
   function openList(kind2, items) {
     if (!items.length) {
@@ -2550,7 +2716,20 @@
     }
     const root = backdrop();
     const panel = mk("div", "flex:1;display:flex;flex-direction:column;background:#1c1c1e;color:#eee;border-radius:10px;overflow:hidden");
-    panel.appendChild(mk("div", "padding:10px;font:600 13px system-ui;border-bottom:1px solid #333", kind2 === "r" ? "\u5165\u529B\u5F85\u3061\uFF08j/k 1-9 Enter, Esc \u3067\u9589\u3058\u308B\uFF09" : "\u30BB\u30C3\u30B7\u30E7\u30F3\uFF08\u65B0\u3057\u304F\u52D5\u3044\u305F\u9806\u3002j/k 1-9 Enter, p \u30D4\u30F3, Esc \u3067\u9589\u3058\u308B\uFF09"));
+    panel.appendChild(mk("div", "padding:10px;font:600 13px system-ui;border-bottom:1px solid #333", kind2 === "r" ? "\u5165\u529B\u5F85\u3061\uFF08j/k 1-9 Enter, / \u7D5E\u308A\u8FBC\u307F, Esc \u3067\u9589\u3058\u308B\uFF09" : "\u30BB\u30C3\u30B7\u30E7\u30F3\uFF08\u65B0\u3057\u304F\u52D5\u3044\u305F\u9806\u3002j/k 1-9 Enter, / \u7D5E\u308A\u8FBC\u307F, p \u30D4\u30F3, Esc \u3067\u9589\u3058\u308B\uFF09"));
+    const bar = mk("div", "display:none;align-items:center;gap:6px;padding:6px 10px;border-bottom:1px solid #333;background:#232326");
+    bar.appendChild(mk("span", "font:600 16px ui-monospace,Menlo,monospace;color:#9cf", "/"));
+    const input = mk("input", "flex:1;min-width:0;border:0;outline:0;background:transparent;color:#fff;font:16px -apple-system,system-ui,sans-serif;padding:4px 0");
+    input.type = "text";
+    input.setAttribute("autocomplete", "off");
+    input.setAttribute("autocapitalize", "none");
+    input.setAttribute("autocorrect", "off");
+    input.setAttribute("spellcheck", "false");
+    input.setAttribute("enterkeyhint", "go");
+    input.setAttribute("aria-label", "\u7D5E\u308A\u8FBC\u307F");
+    input.setAttribute("data-kbd-filter", "");
+    bar.appendChild(input);
+    panel.appendChild(bar);
     const box = mk("div", "flex:1;overflow-y:auto");
     panel.appendChild(box);
     root.appendChild(panel);
@@ -2560,7 +2739,14 @@
       L = null;
     });
     lastRefresh = Date.now();
-    L = { kind: kind2, items, cur, box };
+    L = { kind: kind2, all: items, items, q: "", cur, box, bar, input };
+    input.addEventListener("input", () => {
+      if (L) {
+        L.q = input.value;
+        refilter();
+        paint();
+      }
+    });
     paint();
   }
   var REFRESH_MS = 500;
@@ -2581,11 +2767,12 @@
     const items = list.kind === "s" ? allItems() : waitingItems();
     if (!items.length) return;
     const sig2 = (a) => a.map((i) => `${i.path}|${i.title}|${i.status}|${i.current ? 1 : 0}|${i.pinned ? 1 : 0}`).join("\n");
-    if (sig2(items) === sig2(list.items)) return;
+    if (sig2(items) === sig2(list.all)) return;
     const path2 = list.items[list.cur]?.path;
-    const k = items.findIndex((x) => x.path === path2);
-    list.items = items;
-    list.cur = k >= 0 ? k : Math.min(Math.max(list.cur, 0), items.length - 1);
+    const was = list.cur;
+    list.all = items;
+    refilter(path2);
+    if (!list.items.some((x) => x.path === path2)) list.cur = Math.min(Math.max(was, 0), Math.max(list.items.length - 1, 0));
     const keep = list.box.scrollTop;
     paint();
     list.box.scrollTop = keep;
@@ -2601,15 +2788,16 @@
     if (L !== list) return;
     if (ok) toast(want ? "\u30D4\u30F3\u7559\u3081" : "\u30D4\u30F3\u89E3\u9664");
     if (list.kind === "s") {
-      list.items = allItems();
-      const k = list.items.findIndex((x) => x.path === it.path);
-      list.cur = k >= 0 ? k : Math.min(list.cur, list.items.length - 1);
+      list.all = allItems();
+      const was = list.cur;
+      refilter(it.path);
+      if (!list.items.some((x) => x.path === it.path)) list.cur = Math.min(was, Math.max(list.items.length - 1, 0));
     } else it.pinned = isPinned(it.path);
     paint();
   }
 
   // src/actions.ts
-  var VERSION = true ? "0.1.2612201259" : "dev";
+  var VERSION = true ? "0.1.2612201415" : "dev";
   var LINE2 = 56;
   var frame2 = () => new Promise((r) => requestAnimationFrame(() => r()));
   var scrollGen = 0;
@@ -2782,6 +2970,9 @@
       void pinStep(1);
     },
     lastVisited,
+    paneOther: () => {
+      if (!splitPane("other", true)) void pinStep(1);
+    },
     paneLeft: () => splitPane("left"),
     paneRight: () => splitPane("right"),
     splitOnly,
@@ -2820,11 +3011,12 @@
     switch (act) {
       case "next":
         if (i < n - 1) c.setCursor(i + 1);
-        else c.setCursor(i);
+        else c.setCursor(c.wrap ? 0 : i);
         break;
-      // stops at the last item
+      // stops at the last item (unless wrap)
       case "prev":
         if (i > 0) c.setCursor(i - 1);
+        else if (c.wrap) c.setCursor(n - 1);
         else c.onTopEdge?.();
         break;
       case "pick":
@@ -2940,6 +3132,10 @@
     }
   }
   function closePopup(e, pop, real) {
+    if (fullscreenEsc(pop)) {
+      stop(e);
+      return;
+    }
     if (isSidebar(pop)) {
       stop(e);
       sidebarClose()?.click();
@@ -3008,7 +3204,8 @@
   function activeChoice() {
     const l = listChoice();
     if (l) return l;
-    return mode() === "ASK" ? cardChoice() : null;
+    const m = mode();
+    return m === "ASK" ? cardChoice() : m === "POP" ? dialogChoice() : null;
   }
   function runChoice(act, name) {
     if (act === "l.pin") {
@@ -3017,6 +3214,10 @@
     }
     if (act === "l.close") {
       closeSheet();
+      return;
+    }
+    if (act === "l.filter") {
+      openFilter();
       return;
     }
     const c = activeChoice();
@@ -3082,11 +3283,43 @@
     };
     for (const type of ["touchstart", "touchmove"]) window.addEventListener(type, h, { capture: true, passive: true });
   }
+  var FILTER_NAV = { ArrowDown: "next", "C-j": "next", "C-n": "next", ArrowUp: "prev", "C-k": "prev", "C-p": "prev", Enter: "pick" };
+  function filterKey(e) {
+    e.stopImmediatePropagation();
+    const name = keyName(e);
+    if (!name || e.ctrlKey && e.shiftKey) return;
+    const l = listChoice();
+    const nav = FILTER_NAV[name];
+    if (nav && l) {
+      e.preventDefault();
+      choiceAct(l, nav);
+      return;
+    }
+    if (name === "Backspace" && filterEmpty()) {
+      e.preventDefault();
+      leaveFilter();
+      return;
+    }
+    const input = filterInput();
+    if ((name === "C-h" || name === "C-l") && input) {
+      e.preventDefault();
+      moveCaret(input, name === "C-h" ? "h" : "l");
+    }
+  }
   function onKey(e) {
-    if (!e.isTrusted || e.isComposing || e.keyCode === 229) return;
+    if (!e.isTrusted) return;
+    if (e.isComposing || e.keyCode === 229) {
+      if (filterFocused()) e.stopImmediatePropagation();
+      return;
+    }
     setTimeout(refreshChip, 40);
     if (isEsc(e)) {
       handleEsc(e);
+      refreshChip();
+      return;
+    }
+    if (filterFocused()) {
+      filterKey(e);
       refreshChip();
       return;
     }
@@ -3098,6 +3331,13 @@
     if (CTRL_NAV[name] && !seqNext && m !== "LST" && m !== "TXT") {
       const d = CTRL_NAV[name];
       const pop = m === "POP" || m === "INS" ? pagePopup() : null;
+      const dlg = m === "POP" && (name === "C-j" || name === "C-k") ? dialogChoice() : null;
+      if (dlg) {
+        stop(e);
+        choiceAct(dlg, name === "C-j" ? "next" : "prev");
+        refreshChip();
+        return;
+      }
       if (pop) {
         stop(e);
         sendArrow(document.activeElement && document.activeElement !== document.body ? document.activeElement : pop, d);
@@ -3121,6 +3361,7 @@
       pendKeys = [];
       r = lookup(m, [name], insEmpty);
     }
+    if (r && r !== "prefix" && m === "POP" && r.bind.act.startsWith("c.") && !dialogChoice()) r = null;
     if (!r) {
       if (pendKeys.length === 0) pendCount = "";
       return;
@@ -3169,6 +3410,7 @@
     }
     refreshOpenList();
     syncCard();
+    syncDialog();
     refreshChip();
   }
   var schedule = () => {
@@ -3207,6 +3449,7 @@
     refreshChip();
     toast(`kbd-claude ${VERSION}: K \u3067\u30AD\u30FC\u4E00\u89A7`, 1600);
     startTouch();
+    startDialogLog();
     startUsage(() => {
       refreshChip();
       usageChanged();

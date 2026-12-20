@@ -9,13 +9,14 @@ import { observeStatuses } from './activity';
 import { askAway, backToCard, cardChoice, enterAsk, inCardEditable, syncCard } from './ask';
 import { guardUniversalLinks, killAppBanner } from './banner';
 import { choiceAct } from './choice';
+import { dialogChoice, fullscreenEsc, syncDialog, startDialogLog } from './dialog';
 import type { ChoiceAct, ChoiceCfg } from './choice';
 import { card, composer, composerEmpty, isEditable, sessionLinks, isOurs, isSidebar, pagePopup, fullscreenNote, selfCheck, sessionTitle, sidebarClose, stopButton, isBusy } from './dom';
 import { moveCaret, sendArrow } from './caret';
 import type { Dir } from './caret';
 import { CTRL_NAV, lookup, keyName } from './keymap';
 import type { Act } from './keymap';
-import { listChoice, refreshOpenList, togglePinSelected } from './lists';
+import { filterFocused, filterEmpty, filterInput, leaveFilter, listChoice, openFilter, refreshOpenList, togglePinSelected } from './lists';
 import { mode, refreshChip, selfState } from './mode';
 import { settleMode, trackVisit } from './nav';
 import { notifyPath, paneInactive, role, startPane, startShell, startSplitWatch } from './split';
@@ -50,6 +51,7 @@ function sendEscape(target: Element | null): void {
 
 /** Close whatever popup is open: the open sidebar through its close button, anything else through the page's own Escape. */
 function closePopup(e: KeyboardEvent, pop: Element, real: boolean): void {
+  if (fullscreenEsc(pop)) { stop(e); return; } // an official full-screen notice: no Escape closes it, show the hint
   if (isSidebar(pop)) { stop(e); sidebarClose()?.click(); return; }
   if (real) return; // let the page's Escape through
   stop(e);
@@ -103,12 +105,14 @@ function handleEsc(e: KeyboardEvent): void {
 function activeChoice(): ChoiceCfg | null {
   const l = listChoice();
   if (l) return l;
-  return mode() === 'ASK' ? cardChoice() : null;
+  const m = mode();
+  return m === 'ASK' ? cardChoice() : m === 'POP' ? dialogChoice() : null;
 }
 
 function runChoice(act: Act, name: string): void {
   if (act === 'l.pin') { void togglePinSelected(); return; }
   if (act === 'l.close') { closeSheet(); return; }
+  if (act === 'l.filter') { openFilter(); return; }
   const c = activeChoice();
   if (!c) return;
   const map: Record<string, ChoiceAct> = { 'c.next': 'next', 'c.prev': 'prev', 'c.pick': 'pick', 'c.first': 'first', 'c.last': 'last', 'c.digit': 'digit' };
@@ -146,10 +150,26 @@ function guardOverlayTouch(): void {
   for (const type of ['touchstart', 'touchmove']) window.addEventListener(type, h, { capture: true, passive: true });
 }
 
+/** Keys while our list's filter field has focus: ours (the page never sees them); letters stay native typing. */
+const FILTER_NAV: Record<string, ChoiceAct> = { ArrowDown: 'next', 'C-j': 'next', 'C-n': 'next', ArrowUp: 'prev', 'C-k': 'prev', 'C-p': 'prev', Enter: 'pick' };
+function filterKey(e: KeyboardEvent): void {
+  e.stopImmediatePropagation(); // no preventDefault: the typing itself is the browser's
+  const name = keyName(e);
+  if (!name || (e.ctrlKey && e.shiftKey)) return;
+  const l = listChoice();
+  const nav = FILTER_NAV[name];
+  if (nav && l) { e.preventDefault(); choiceAct(l, nav); return; }
+  if (name === 'Backspace' && filterEmpty()) { e.preventDefault(); leaveFilter(); return; }
+  const input = filterInput();
+  if ((name === 'C-h' || name === 'C-l') && input) { e.preventDefault(); moveCaret(input, name === 'C-h' ? 'h' : 'l'); }
+}
+
 function onKey(e: KeyboardEvent): void {
-  if (!e.isTrusted || e.isComposing || e.keyCode === 229) return; // our own synthetic Escape, or the IME is composing
+  if (!e.isTrusted) return; // our own synthetic Escape
+  if (e.isComposing || e.keyCode === 229) { if (filterFocused()) e.stopImmediatePropagation(); return; } // the IME is composing
   setTimeout(refreshChip, 40); // after the page (or the browser) has reacted to a key we let through
   if (isEsc(e)) { handleEsc(e); refreshChip(); return; }
+  if (filterFocused()) { filterKey(e); refreshChip(); return; }
   const name = keyName(e);
   if (!name) return;
   const m = mode();
@@ -159,6 +179,8 @@ function onKey(e: KeyboardEvent): void {
   if (CTRL_NAV[name] && !seqNext && m !== 'LST' && m !== 'TXT') {
     const d = CTRL_NAV[name] as Dir;
     const pop = m === 'POP' || m === 'INS' ? pagePopup() : null;
+    const dlg = m === 'POP' && (name === 'C-j' || name === 'C-k') ? dialogChoice() : null; // a button dialog: C-j / C-k move its cursor
+    if (dlg) { stop(e); choiceAct(dlg, name === 'C-j' ? 'next' : 'prev'); refreshChip(); return; }
     if (pop) { stop(e); sendArrow(document.activeElement && document.activeElement !== document.body ? document.activeElement : pop, d); return; }
     if (m === 'INS' && document.activeElement) { stop(e); moveCaret(document.activeElement, d); return; }
   }
@@ -173,6 +195,7 @@ function onKey(e: KeyboardEvent): void {
   }
   let r = lookup(m, [...pendKeys, name], insEmpty);
   if (!r && pendKeys.length) { pendKeys = []; r = lookup(m, [name], insEmpty); } // a broken sequence: treat the key afresh
+  if (r && r !== 'prefix' && m === 'POP' && r.bind.act.startsWith('c.') && !dialogChoice()) r = null; // menus / listboxes: these keys belong to the page
   if (!r) { if (pendKeys.length === 0) pendCount = ''; return; }
   if (r !== 'prefix' && r.bind.act === 'send') { clearPending(); sendEnter(e); return; } // consumes Enter only when it really sends
   stop(e);
@@ -205,6 +228,7 @@ function onChange(): void {
   if (title !== lastTitle) { lastTitle = title; trackVisit(); }
   refreshOpenList();
   syncCard();
+  syncDialog();
   refreshChip();
 }
 const schedule = () => { if (!tick) tick = window.setTimeout(onChange, 120); };
@@ -236,6 +260,7 @@ function start(): void {
   refreshChip();
   toast(`kbd-claude ${VERSION}: K でキー一覧`, 1600);
   startTouch();
+  startDialogLog();
   startUsage(() => { refreshChip(); usageChanged(); });
   void settleOnLoad();
   startSplitWatch();

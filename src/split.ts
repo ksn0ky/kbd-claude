@@ -171,6 +171,7 @@ function onShellMessage(e: MessageEvent): void {
       break;
     case 'pane':
       if (d.dir === 'left' || d.dir === 'right') activate(d.dir === 'left' ? 'a' : 'b');
+      else if (d.dir === 'other') activate(sh.active === 'a' ? 'b' : 'a');
       break;
     case 'only':
       leave(true);
@@ -287,9 +288,11 @@ export function startPane(): void {
 
 /* ================= keys ================= */
 
-export function splitPane(dir: 'left' | 'right'): void {
-  if (role !== 'pane') { toast('2 画面ではありません'); return; }
+/** Ask the shell to move the keyboard to a pane. False (and nothing sent) outside a split; `quiet` skips the toast. */
+export function splitPane(dir: 'left' | 'right' | 'other', quiet = false): boolean {
+  if (role !== 'pane') { if (!quiet) toast('2 画面ではありません'); return false; }
   toShell('pane', { dir });
+  return true;
 }
 export function splitOnly(): void {
   if (role === 'pane') { toShell('only'); return; }
